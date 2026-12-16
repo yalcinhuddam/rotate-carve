@@ -113,6 +113,21 @@ namespace RotateCarve
             metal.pitch = Clamp(1 + (150 - board.Arms[i].Radius - board.Arms[j].Radius) * .004f, .92f, 1.14f) + Random.Range(-.0125f, .0125f);
             metal.PlayOneShot(strike, .7f + Clamp01(Abs(delta) * 6) * .25f);
         }
+        float lastClick = -1;
+        public void Click()
+        {
+            if (Muted || Time.unscaledTime - lastClick < .046f) return;
+            lastClick = Time.unscaledTime;
+            effects.PlayOneShot(strike, .13f);
+            effects.PlayOneShot(grain, .7f);
+        }
+        public void Key() { if (!Muted) effects.PlayOneShot(notes[2], 1.4f); }
+        public void Gate(bool open)
+        {
+            if (Muted) return;
+            effects.PlayOneShot(strike, .46f);
+            effects.PlayOneShot(open ? chime : thud, 1.35f);
+        }
         public void Scratch(float n)
         {
             if (Muted || n < 3.4f) return;

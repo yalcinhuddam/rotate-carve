@@ -3,6 +3,7 @@ Shader "RotateCarve/Wiper"
     Properties {
         _Enamel ("Enamel", Color) = (0.04, 0.8, 0.78, 1)
         _Hub ("Pivot radius", Float) = 8.5
+        _Opacity ("Opacity", Range(0,1)) = 1
     }
     SubShader {
         Tags { "RenderType"="Opaque" "DisableBatching"="True" }
@@ -10,6 +11,7 @@ Shader "RotateCarve/Wiper"
             #include "UnityCG.cginc"
 
             half3 _Enamel;
+            half _Opacity;
             float _Hub;
             struct Input {
                 float4 vertex : POSITION;
@@ -52,7 +54,7 @@ Shader "RotateCarve/Wiper"
                 float cast = distanceToArm(i.local - 2.6 * i.lightOffset, i.surface);
                 half shadow = .36 * (1 - smoothstep(-.6, 1.9, contact))
                             + .32 * (1 - smoothstep(-1.5, 4.2, cast));
-                return half4(.095, .054, .029, shadow);
+                return half4(.095, .054, .029, shadow * _Opacity);
             }
             ENDCG
         }
@@ -92,7 +94,7 @@ Shader "RotateCarve/Wiper"
                     half value = .70 + .14 * dot(n, light) + .11 * glint + grain;
                     value -= .25 * (1 - smoothstep(1.7, 2.45, across));
                     value += .21 * smoothstep(4.75, 5.05, across);
-                    return half4(value * half3(.98, 1, 1.025), 1);
+                    return half4(value * half3(.98, 1, 1.025), _Opacity);
                 }
                 half paint = i.surface.x, metal = i.surface.y;
                 half3 albedo = lerp(i.color.rgb, _Enamel, paint);
@@ -110,7 +112,7 @@ Shader "RotateCarve/Wiper"
                 half rim = pow(1 - saturate(dot(n,view)), 3);
                 half gloss = .09 + .5 * paint * (1 - metal) + .42 * metal;
                 base += gloss * (spec + .28 * rim + .18 * strip);
-                return half4(base, 1);
+                return half4(base, _Opacity);
             }
             ENDCG
         }

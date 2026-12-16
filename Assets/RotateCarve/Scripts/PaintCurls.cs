@@ -39,7 +39,8 @@ namespace RotateCarve
         readonly Falling[] falling = new Falling[MaxFalling];
         int count, pieces;
         Board.Arm arm;
-        public Board.Arm Source => arm;
+        int blade;
+        Transform model;
         int direction;
         float angle, travel, lastMove, step, nextDrop;
         bool dirty, restart;
@@ -61,7 +62,7 @@ namespace RotateCarve
             renderer.enabled = false;
         }
 
-        public void Sweep(Board.Arm source, float from, float to, int fresh)
+        public void Sweep(Board.Arm source, int bladeIndex, Transform bladeModel, float from, float to, int fresh)
         {
             int sign = to > from ? 1 : -1;
             float now = Time.unscaledTime;
@@ -79,6 +80,8 @@ namespace RotateCarve
                 travel = 0;
             }
             arm = source;
+            blade = bladeIndex;
+            model = bladeModel;
             angle = to;
             direction = sign;
             // Limit growth on partially overlapping sweeps to the paint actually removed.
@@ -91,6 +94,7 @@ namespace RotateCarve
         {
             renderer.enabled = false;
             arm = null;
+            model = null;
             count = pieces = 0;
             dirty = restart = false;
         }
@@ -119,10 +123,10 @@ namespace RotateCarve
             }
         }
 
-        public bool Render(Transform model, PaintMask mask, float now)
+        public bool Render(PaintMask mask, float now)
         {
             if (arm == null && count == 0) return false;
-            bool stop = arm == null || arm.Done || arm.Angle != angle || now - lastMove >= ReleaseDelay || !model;
+            bool stop = arm == null || arm.Done || arm.BladeAngle(blade) != angle || now - lastMove >= ReleaseDelay || !model;
             var nextPose = stop ? Matrix4x4.identity : renderer.transform.worldToLocalMatrix * model.localToWorldMatrix;
             if (!stop && !dirty && count == 0 && pose == nextPose) return false;
 
@@ -233,7 +237,7 @@ namespace RotateCarve
                 float t = now - f.released;
                 Vector3 p = f.center + f.velocity * t;
                 p.y -= 390 * t * t;
-                if (p.y < -345 || t > 1.2f)
+                if (p.y < -Board.Height - 25 || t > 1.2f)
                 {
                     falling[i] = falling[--count];
                     falling[count] = f;
@@ -279,7 +283,7 @@ namespace RotateCarve
                     float light = .76f - .24f * Cos(a) - .13f * Sin(a) + .055f * wave;
                     if (row == Rows) light += .16f;
                     points.Add(pose.MultiplyPoint3x4(new Vector3(along, -direction * y, -height)));
-                    uv.Add(new Vector2(source.x / 320, 1 - source.y / 320));
+                    uv.Add(new Vector2(source.x / Board.Width, 1 - source.y / Board.Height));
                     colors.Add(new Color(light, light, light, 1));
                     if (j > 0 && row > 0) Quad(index + row);
                 }

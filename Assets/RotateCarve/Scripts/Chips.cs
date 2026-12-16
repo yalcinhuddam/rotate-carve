@@ -10,7 +10,7 @@ namespace RotateCarve
     {
         struct Flake { public Vector2 pos, velocity; public float scale, angle, life, spin, tilt; }
         readonly Flake[] flakes = new Flake[240];
-        readonly bool[] clean = new bool[320 * 320];
+        readonly bool[] clean = new bool[Board.Width * Board.Height];
         int count;
         float flash = -1;
         Vector2 origin;
@@ -29,11 +29,12 @@ namespace RotateCarve
             int fresh = 0, n = CeilToInt(Abs(to - from) * radius);
             for (int j = 0; j < n; j++)
             {
-                var v = Board.Direction(Lerp(from, to, (j + .5f) / n));
+                float angle = Lerp(from, to, (j + .5f) / n);
+                var v = Board.Direction(angle);
                 for (float r = Board.Hub; r < radius; r++)
                 {
                     var p = t.Origin + v * r;
-                    int index = (int)p.x + 320 * (int)p.y;
+                    int index = (int)p.x + Board.Width * (int)p.y;
                     if (index < 0 || index >= clean.Length || clean[index]) continue;
                     clean[index] = true; fresh++;
                     if (count >= flakes.Length || Random.value >= .023f) continue;
@@ -62,7 +63,7 @@ namespace RotateCarve
                 ref var p = ref flakes[j];
                 p.velocity.y += .25f * dt; p.pos += p.velocity * dt; p.velocity.x *= Pow(.975f, dt);
                 p.angle += p.spin * dt; p.tilt += .17f * dt; p.life -= dt;
-                if (p.pos.y > 348 || p.life <= 0) flakes[j] = flakes[--count];
+                if (p.pos.y > Board.Height + 28 || p.life <= 0) flakes[j] = flakes[--count];
             }
             if (Time.unscaledTime - flash > .43f) flash = -1;
             SetVerticesDirty();

@@ -9,39 +9,43 @@ namespace RotateCarve
     // The artwork and the shadow are composited by the shader, never read back.
     public sealed class PaintMask : IDisposable
     {
-        public const int Size = 800;
+        public const int Size = Board.Width * 5 / 2, Height = Board.Height * 5 / 2;
         public readonly Texture2D Texture;
-        readonly byte[] data = new byte[Size * Size];
-        readonly List<int>[] lines = new List<int>[Size];
+        readonly byte[] data = new byte[Size * Height];
+        readonly List<int>[] lines = new List<int>[Height];
         Vector2 first, last;
         int top, bottom;
         public PaintMask()
         {
-            Texture = new Texture2D(Size, Size, TextureFormat.R8, false, true)
+            Texture = new Texture2D(Size, Height, TextureFormat.R8, false, true)
             {
                 wrapMode = TextureWrapMode.Clamp,
                 name = "Carved sectors"
             };
-            for (int i = 0; i < Size; i++) lines[i] = new List<int>(8);
+            for (int i = 0; i < Height; i++) lines[i] = new List<int>(8);
         }
-        public void Dispose() => UnityEngine.Object.Destroy(Texture);
+        public void Dispose()
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(Texture);
+            else UnityEngine.Object.DestroyImmediate(Texture);
+        }
 
         public bool IsCleared(Vector2 p)
         {
-            int x = FloorToInt(p.x * Size / 320), y = FloorToInt(p.y * Size / 320);
-            return x < 0 || y < 0 || x >= Size || y >= Size || data[y * Size + x] != 0;
+            int x = FloorToInt(p.x * Size / Board.Width), y = FloorToInt(p.y * Size / Board.Width);
+            return x < 0 || y < 0 || x >= Size || y >= Height || data[y * Size + x] != 0;
         }
 
         void Start(Vector2 p)
         {
-            first = last = p * 2.5f; top = Size; bottom = -1;
+            first = last = p * 2.5f; top = Height; bottom = -1;
         }
         void Edge(Vector2 p)
         {
             Vector2 a = last, b = last = p * 2.5f;
             int dir = a.y < b.y ? 1 : 0;
             if (dir == 0) (a, b) = (b, a);
-            int begin = Max(0, CeilToInt(a.y - .5f)), end = Min(Size, CeilToInt(b.y - .5f));
+            int begin = Max(0, CeilToInt(a.y - .5f)), end = Min(Height, CeilToInt(b.y - .5f));
             for (int y = begin; y < end; y++)
             {
                 int x = Clamp(RoundToInt(a.x + (y + .5f - a.y) * (b.x - a.x) / (b.y - a.y)), 0, Size);
@@ -66,7 +70,7 @@ namespace RotateCarve
                 row.Clear();
             }
         }
-        void Sector(Board.Arm arm, int id, int level)
+        void Sector(Board.Arm arm, int id, int level, float low, float high)
         {
             float r = arm.Radius + Board.Rail;
             int n = CeilToInt(Board.Tau * r / 1.58f);
@@ -98,19 +102,41 @@ namespace RotateCarve
                 Close();
                 return;
             }
-            int begin = CeilToInt(arm.Low / step), end = FloorToInt(arm.High / step) + 1;
-            Start(arm.Origin); Side(arm.Low, -1); Edge(Rim(arm.Low, begin));
+            int begin = CeilToInt(low / step), end = FloorToInt(high / step) + 1;
+            Start(arm.Origin); Side(low, -1); Edge(Rim(low, begin));
             for (int i = begin; i < end; i++) Edge(Rim(i * step, i));
-            Edge(Rim(arm.High, end - 1)); Side(arm.High, 1); Close();
+            Edge(Rim(high, end - 1)); Side(high, 1); Close();
             Start(arm.Origin + Vector2.right * Board.Hub);
             for (int i = 1; i < 36; i++) Edge(arm.Origin + Board.Direction(i * Board.Tau / 36) * Board.Hub);
             Close();
         }
+        // Rail strokes stay where they were scraped, even if the screw moves
+        // several times between rendered frames.
+        Board owner;
+        public void TrackStroke(Board board, Board.Arm arm, float from, float to)
+        {
+            if (board == owner && board.PrototypeIndex == 10 && arm == board.Arms[0])
+                Sector(arm, 0, board.Level, Min(from, to), Max(from, to));
+        }
+
         public void Refresh(Board board)
         {
-            Array.Clear(data, 0, data.Length);
+            if (owner != board || board.PrototypeIndex != 10) Array.Clear(data, 0, data.Length);
+            owner = board;
             for (int i = 0; i < board.Arms.Length; i++)
-                if (board.Arms[i].Extent > 0) Sector(board.Arms[i], i, board.Level);
+            {
+                var arm = board.Arms[i];
+                if (arm.Extent > 0 && (board.PrototypeIndex != 10 || i != 0))
+                {
+                    // A completed group is one disc. Before that, every blade cuts its own sector.
+                    int sectors = arm.Done ? 1 : arm.Blades;
+                    for (int j = 0; j < sectors; j++)
+                    {
+                        float offset = j * arm.Pitch;
+                        Sector(arm, i, board.Level, arm.Low + offset, arm.High + offset);
+                    }
+                }
+            }
             Texture.SetPixelData(data, 0);
             Texture.Apply(false, false);
         }

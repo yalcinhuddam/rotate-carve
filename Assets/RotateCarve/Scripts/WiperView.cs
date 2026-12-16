@@ -12,15 +12,18 @@ namespace RotateCarve
         readonly Transform root;
         readonly Camera camera;
         readonly Material normal, selected, contact, silver;
-        readonly Dictionary<float, Mesh> meshes = new();
-        readonly Dictionary<int, ChainMesh> chains = new();
-        ChainMesh links;
-        readonly List<Part> models = new();
-        readonly Part chain;
+        readonly Dictionary<(float radius, bool hub), Mesh> meshes = new();
+        readonly Dictionary<(int, int), ChainMesh> chains = new();
+        readonly ChainMesh[] links = new ChainMesh[2];
+        readonly Part[] ropes = new Part[2];
+        readonly MechanismView mechanisms;
+        readonly List<PaintCurls> curls = new();
+        readonly List<Part[]> models = new();
+        readonly List<IceShell> ice = new();
+        readonly Shader curlShader;
+        readonly Texture paint;
         readonly PaintMask mask;
         readonly Shader iceShader;
-        IceShell ice;
-        public PaintCurls Curls { get; }
         Board current;
         public RenderTexture Texture { get; }
 
@@ -48,12 +51,12 @@ namespace RotateCarve
             const float tilt = 11;
             float foreshortening = Cos(tilt * Deg2Rad);
             camera.transform.localRotation = Quaternion.Euler(-tilt, 0, 0);
-            camera.transform.localPosition = new Vector3(160, -160, 0)
+            camera.transform.localPosition = new Vector3(Board.Width * .5f, -Board.Height * .5f, 0)
                 - camera.transform.localRotation * Vector3.forward * 120;
-            camera.orthographicSize = 160 * foreshortening;
-            camera.aspect = 1 / foreshortening;
+            camera.orthographicSize = Board.Height * .5f * foreshortening;
+            camera.aspect = Board.Width / (Board.Height * foreshortening);
 
-            var desc = new RenderTextureDescriptor(960, 960, RenderTextureFormat.ARGB32, 16)
+            var desc = new RenderTextureDescriptor(PaintMask.Size, PaintMask.Height, RenderTextureFormat.ARGB32, 16)
             {
                 msaaSamples = 2
             };
@@ -72,17 +75,21 @@ namespace RotateCarve
             selected = Finish("Amber", new Color32(255, 180, 23, 255));
             contact = Finish("Impact", new Color32(255, 67, 27, 255));
             silver = Finish("Chain steel", new Color32(161, 180, 197, 255));
-            chain = new Part(root, "Chain");
-            Curls = new PaintCurls(root, ModelLayer, curlShader, paint);
+            for (int i = 0; i < ropes.Length; i++) ropes[i] = new Part(root, "Chain " + (i + 1));
+            mechanisms = new MechanismView(root, silver);
+            this.curlShader = curlShader;
+            this.paint = paint;
         }
 
         // The pivot belongs to the puzzle. The child transform belongs to the artist.
-        sealed class Part
+        internal sealed class Part
         {
             readonly Transform pivot;
             readonly MeshFilter filter;
             readonly MeshRenderer renderer;
             Material lastFinish;
+            MaterialPropertyBlock fade;
+            float lastOpacity = 1;
             public Transform Model => filter.transform;
 
             public Part(Transform parent, string name)
@@ -100,15 +107,19 @@ namespace RotateCarve
                 renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             }
 
-            public void Bind(Mesh mesh, Vector2 origin)
+            public void Bind(Mesh mesh, Vector2 origin, float lift = 0)
             {
-                filter.sharedMesh = mesh;
-                Position(origin);
+                if (filter.sharedMesh != mesh)
+                {
+                    filter.sharedMesh = mesh;
+                    pivot.hasChanged = true;
+                }
+                Position(origin, lift);
             }
 
-            public void Position(Vector2 origin)
+            public void Position(Vector2 origin, float lift = 0)
             {
-                var position = new Vector3(origin.x, -origin.y, 0);
+                var position = new Vector3(origin.x, -origin.y, -lift);
                 if (pivot.localPosition != position) pivot.localPosition = position;
             }
 
@@ -119,9 +130,17 @@ namespace RotateCarve
                 return true;
             }
 
-            public bool Show(Quaternion rotation, Vector3 scale, Material finish)
+            public bool Show(Quaternion rotation, Vector3 scale, Material finish, float opacity = 1)
             {
                 bool changed = false;
+                if (lastOpacity != opacity)
+                {
+                    fade ??= new MaterialPropertyBlock();
+                    fade.SetFloat("_Opacity", opacity);
+                    renderer.SetPropertyBlock(fade);
+                    lastOpacity = opacity;
+                    changed = true;
+                }
                 if (!pivot.gameObject.activeSelf)
                 {
                     pivot.gameObject.SetActive(true);
@@ -141,75 +160,107 @@ namespace RotateCarve
             }
         }
 
+        // Gear partners and multiple blades need independent rolls, even on the same frame.
+        public void Sweep(Board board, Board.Arm arm, int blade, float from, float to, int count)
+        {
+            int id = System.Array.IndexOf(board.Arms, arm);
+            int slot = board.Coupled(id) ? id : blade;
+            curls[slot].Sweep(arm, blade, models[id][blade].Model, from, to, count);
+        }
+
         void Bind(Board board)
         {
-            Curls.Clear();
+            foreach (var source in curls) source.Clear();
+            mechanisms.Bind(board);
             current = board;
-            ice?.Hide();
+            foreach (var shell in ice) shell.Hide();
             if (board.Frozen)
             {
-                ice ??= new IceShell(root, ModelLayer, iceShader);
-                ice.Bind(board.Arms[board.IceIndex]);
-            }
-            links = null;
-            if (board.Chained)
-            {
-                if (!chains.TryGetValue(board.Level, out links))
+                var frozen = board.Arms[board.IceIndex];
+                for (int j = 0; j < frozen.Blades; j++)
                 {
-                    links = new ChainMesh(board.Chain.Length);
-                    chains.Add(board.Level, links);
+                    if (j == ice.Count) ice.Add(new IceShell(root, ModelLayer, iceShader));
+                    ice[j].Bind(frozen);
                 }
-                links.Reset(board.Chain);
-                chain.Bind(links.Mesh, links.Origin);
             }
+            for (int i = 0; i < links.Length; i++)
+            {
+                var tether = i == 0 ? board.Chain : board.SecondChain;
+                links[i] = null;
+                if (tether == null) continue;
+                if (!chains.TryGetValue((board.PrototypeIndex, i), out links[i]))
+                {
+                    links[i] = new ChainMesh(tether.Length);
+                    chains.Add((board.PrototypeIndex, i), links[i]);
+                }
+                links[i].Reset(tether);
+                ropes[i].Bind(links[i].Mesh, links[i].Origin);
+            }
+            int sources = board.Coupled(0) ? 2 : 1;
             for (int i = 0; i < board.Arms.Length; i++)
             {
                 var arm = board.Arms[i];
-                if (!meshes.TryGetValue(arm.Radius, out var mesh))
+                sources = Max(sources, arm.Blades);
+                if (i == models.Count) models.Add(new Part[Board.Arm.MaxBlades]);
+                for (int j = 0; j < arm.Blades; j++)
                 {
-                    mesh = new WiperMesh().Build(arm.Radius);
-                    meshes.Add(arm.Radius, mesh);
+                    var key = (arm.Radius, j == 0);
+                    if (!meshes.TryGetValue(key, out var mesh))
+                    {
+                        mesh = new WiperMesh().Build(arm.Radius, j == 0);
+                        meshes.Add(key, mesh);
+                    }
+                    var model = models[i][j] ??= new Part(root, "Wiper " + (i + 1) + (j == 0 ? "" : " Blade " + (j + 1)));
+                    model.Bind(mesh, arm.Origin);
                 }
-                if (i == models.Count) models.Add(new Part(root, "Wiper " + (i + 1)));
-                models[i].Bind(mesh, arm.Origin);
+                for (int j = arm.Blades; j < models[i].Length; j++) models[i][j]?.Hide();
             }
-            for (int i = board.Arms.Length; i < models.Count; i++) models[i].Hide();
+            for (int i = board.Arms.Length; i < models.Count; i++)
+                foreach (var model in models[i]) model?.Hide();
+            while (curls.Count < sources) curls.Add(new PaintCurls(root, ModelLayer, curlShader, paint));
         }
 
         public void Render(Board board, float now, bool flash, Vector3 wiperScale, Vector3 chainScale)
         {
             bool redraw = current != board || !Texture.IsCreated();
             if (current != board) Bind(board);
-            if (links != null && now - board.Chain.ReleasedAt < ChainMesh.FallTime)
+            redraw |= mechanisms.Render(board, now);
+            for (int i = 0; i < links.Length; i++)
             {
-                redraw |= links.Update(board.Chain, now);
-                chain.Position(links.Origin);
-                var chainFinish = flash && board.Hit == -1 ? contact : silver;
-                redraw |= chain.Show(Quaternion.identity, chainScale, chainFinish);
+                var tether = i == 0 ? board.Chain : board.SecondChain;
+                if (links[i] != null && now - tether.ReleasedAt < ChainMesh.FallTime)
+                {
+                    redraw |= links[i].Update(tether, now);
+                    ropes[i].Position(links[i].Origin);
+                    var finish = flash && board.Hit == -1 && board.Taut == tether ? contact : silver;
+                    redraw |= ropes[i].Show(Quaternion.identity, chainScale, finish);
+                }
+                else redraw |= ropes[i].Hide();
             }
-            else redraw |= chain.Hide();
-            Transform moving = null;
             for (int i = 0; i < board.Arms.Length; i++)
             {
                 var arm = board.Arms[i];
-                var model = models[i];
-                if (arm == Curls.Source) moving = model.Model;
-                float scale = arm.Done ? 1 - SmoothStep(0, 1, (now - arm.Removed) / .29f) : 1;
+                if (board.PrototypeIndex == 10 && i == 0) models[i][0].Position(arm.Origin);
+                float opacity = arm.Done ? 1 - SmoothStep(0, 1, (now - arm.Removed) / .29f) : 1;
                 var finish = flash && (board.Hit == i || board.Owner == i) ? contact
                     : board.Selected == i ? selected : normal;
-                var rotation = Quaternion.AngleAxis(-arm.Angle * Rad2Deg, Vector3.forward);
-                redraw |= scale > 0 ? model.Show(rotation, wiperScale * scale, finish) : model.Hide();
+                for (int j = 0; j < arm.Blades; j++)
+                {
+                    var model = models[i][j];
+                    var rotation = Quaternion.AngleAxis(-arm.BladeAngle(j) * Rad2Deg, Vector3.forward);
+                    redraw |= opacity > 0 ? model.Show(rotation, wiperScale, finish, opacity) : model.Hide();
+                    if (i == board.IceIndex) redraw |= ice[j].Render(model.Model, now - board.IceBrokenAt);
+                }
             }
-            if (board.IceIndex >= 0 && ice != null)
-                redraw |= ice.Render(models[board.IceIndex].Model, now - board.IceBrokenAt);
-            redraw |= Curls.Render(moving, mask, now);
+            foreach (var source in curls) redraw |= source.Render(mask, now);
             if (redraw && !camera.enabled) camera.Render();
         }
 
         public void Dispose()
         {
-            ice?.Dispose();
-            Curls.Dispose();
+            foreach (var shell in ice) shell.Dispose();
+            foreach (var source in curls) source.Dispose();
+            mechanisms.Dispose();
             if (camera) camera.targetTexture = null;
             Texture.Release();
             Object.Destroy(Texture);

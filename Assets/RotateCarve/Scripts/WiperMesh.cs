@@ -41,17 +41,64 @@ namespace RotateCarve
             if (!dynamicMesh) mesh.UploadMeshData(true);
             return mesh;
         }
+
+        protected static readonly Color32 Rubber = new(25, 35, 43, 255);
+        protected static readonly Color32 Graphite = new(56, 78, 91, 255);
+        protected static readonly Color32 Steel = new(196, 209, 217, 255);
+        protected static readonly Color32 Enamel = new(255, 255, 255, 255);
+
+        protected void Disc(float radius, float bottom, float top, float bevel, Color32 color, float x = 0, float y = 0)
+            => Part(-radius, radius, radius, radius, bottom, top, bevel, color, 0, x, y);
+
+        // Rounded rectangle spanning [left,right], with a rolled edge on its top face.
+        protected void Part(float left, float right, float half, float corner, float bottom,
+                  float top, float bevel, Color32 color, float rotation = 0, float x = 0, float y = 0)
+        {
+            Vector2 surface = new(color.Equals(Enamel) ? 1 : 0,
+                                  color.Equals(Steel) ? 1 : color.Equals(Graphite) ? .6f : color.a == 254 ? .52f : 0);
+            var turn = Quaternion.AngleAxis(rotation * Rad2Deg, Vector3.forward);
+            int start = Count;
+            bool circle = right - left == 2 * corner && half == corner;
+            int count = circle ? (half < 2 ? 16 : 40) : 24;
+            for (int i = 0; i < count; i++)
+            {
+                int side = i / 6;
+                float a = circle ? i * Board.Tau / count : (side + i % 6 / 5f) * PI * .5f;
+                Vector3 dir = turn * new Vector3(Cos(a), Sin(a), 0);
+                Vector3 center = turn * new Vector3(side == 0 || side == 3 ? right - corner : left + corner,
+                    side < 2 ? half - corner : corner - half, 0);
+                var edge = center + dir * corner + new Vector3(x, y, 0);
+                Vertex(edge + Vector3.back * bottom, dir, color, surface);
+                for (int j = 0; j <= 3; j++)
+                {
+                    float angle = j * PI / 6;
+                    Vector3 normal = dir * Cos(angle) + Vector3.back * Sin(angle);
+                    Vertex(edge - dir * bevel + Vector3.back * (top - bevel) + normal * bevel, normal, color, surface);
+                }
+            }
+            const int steps = 5;
+            int cap = Count;
+            Vector3 middle = turn * new Vector3((left + right) / 2, 0, 0) + new Vector3(x, y, 0);
+            Vertex(middle + Vector3.back * top, Vector3.back, color, surface);
+            Vertex(middle + Vector3.back * bottom, Vector3.forward, color, surface);
+            for (int i = 0; i < count; i++)
+            {
+                int a = start + i * steps, b = start + (i + 1) % count * steps;
+                Triangle(cap, b + steps - 1, a + steps - 1);
+                Triangle(cap + 1, a, b);
+                for (int j = 0; j < steps - 1; j++)
+                {
+                    Triangle(a + j, a + j + 1, b + j);
+                    Triangle(b + j, a + j + 1, b + j + 1);
+                }
+            }
+        }
     }
 
     // Local +X runs from the pivot to the tip.
     internal sealed class WiperMesh : HardwareMesh
     {
-        static readonly Color32 Rubber = new(25, 35, 43, 255);
-        static readonly Color32 Graphite = new(56, 78, 91, 255);
-        static readonly Color32 Steel = new(196, 209, 217, 255);
-        static readonly Color32 Enamel = new(255, 255, 255, 255);
-
-        public Mesh Build(float length)
+        public Mesh Build(float length, bool includeHub = true)
         {
             float r = Board.Rail, hub = Board.Hub;
             Shadow(length, r);
@@ -77,6 +124,9 @@ namespace RotateCarve
                 float x = length + 2.25f * i;
                 Part(x - .46f, x + .46f, 2.85f, .46f, 4.1f, 4.7f, .4f, Enamel);
             }
+
+            // Only the first blade owns the shared screw.
+            if (!includeHub) return Finish("Scraper extension " + length);
 
             // Stepped pivot, enamel bezel and slotted fastener.
             Disc(hub, 0, 3.1f, .85f, Rubber);
@@ -107,53 +157,6 @@ namespace RotateCarve
                 Point(3, a); Point(3, b); Point(length - 2, b); Point(length - 2, a);
                 Triangle(k, k + 2 - side, k + 2);
                 Triangle(k, k + 2, k + 2 + side);
-            }
-        }
-
-        void Disc(float radius, float bottom, float top, float bevel, Color32 color, float x = 0)
-            => Part(-radius, radius, radius, radius, bottom, top, bevel, color, 0, x);
-
-        // Rounded rectangle spanning [left,right], with a rolled edge on its top face.
-        void Part(float left, float right, float half, float corner, float bottom,
-                  float top, float bevel, Color32 color, float rotation = 0, float x = 0)
-        {
-            Vector2 surface = new(color.Equals(Enamel) ? 1 : 0,
-                                  color.Equals(Steel) ? 1 : color.Equals(Graphite) ? .6f : 0);
-            var turn = Quaternion.AngleAxis(rotation * Rad2Deg, Vector3.forward);
-            int start = Count;
-            bool circle = right - left == 2 * corner && half == corner;
-            int count = circle ? (half < 2 ? 16 : 40) : 24;
-            for (int i = 0; i < count; i++)
-            {
-                int side = i / 6;
-                float a = circle ? i * Board.Tau / count : (side + i % 6 / 5f) * PI * .5f;
-                Vector3 dir = turn * new Vector3(Cos(a), Sin(a), 0);
-                Vector3 center = turn * new Vector3(side == 0 || side == 3 ? right - corner : left + corner,
-                    side < 2 ? half - corner : corner - half, 0);
-                var edge = center + dir * corner + Vector3.right * x;
-                Vertex(edge + Vector3.back * bottom, dir, color, surface);
-                for (int j = 0; j <= 3; j++)
-                {
-                    float angle = j * PI / 6;
-                    Vector3 normal = dir * Cos(angle) + Vector3.back * Sin(angle);
-                    Vertex(edge - dir * bevel + Vector3.back * (top - bevel) + normal * bevel, normal, color, surface);
-                }
-            }
-            const int steps = 5;
-            int cap = Count;
-            Vector3 middle = turn * new Vector3((left + right) / 2, 0, 0) + Vector3.right * x;
-            Vertex(middle + Vector3.back * top, Vector3.back, color, surface);
-            Vertex(middle + Vector3.back * bottom, Vector3.forward, color, surface);
-            for (int i = 0; i < count; i++)
-            {
-                int a = start + i * steps, b = start + (i + 1) % count * steps;
-                Triangle(cap, b + steps - 1, a + steps - 1);
-                Triangle(cap + 1, a, b);
-                for (int j = 0; j < steps - 1; j++)
-                {
-                    Triangle(a + j, a + j + 1, b + j);
-                    Triangle(b + j, a + j + 1, b + j + 1);
-                }
             }
         }
 
