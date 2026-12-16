@@ -157,6 +157,7 @@ MonoBehaviour:
   - {fileID: 2800000, guid: 0426a8aa7c32a40859e2a6b892038cec, type: 3}
   restoration: {fileID: 4800000, guid: 99c99508aa7884e1e9a49ff2d2c409fd, type: 3}
   wiperShader: {fileID: 4800000, guid: 476e4b24cc86466fb397ba4ebc3b5c41, type: 3}
+  iceShader: {fileID: 4800000, guid: 89f1aff9f8e344ad9d2ea9647aa79d7a, type: 3}
   curlShader: {fileID: 4800000, guid: 33d30d4fdf7b4433a651a6969a3926fd, type: 3}
 --- !u!4 &376089839
 Transform:

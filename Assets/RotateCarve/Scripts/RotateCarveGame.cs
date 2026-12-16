@@ -9,7 +9,7 @@ namespace RotateCarve
     {
         public Texture2D paint, frame, logo;
         public Texture2D[] paintings;
-        public Shader restoration, wiperShader, curlShader;
+        public Shader restoration, wiperShader, curlShader, iceShader;
         [Header("3D Model Scale")]
         [Tooltip("Görsel ölçek. X uzunluk, Y genişlik, Z yükseklik. Kazıma ve çarpışma ölçülerini değiştirmez.")]
         [SerializeField] Vector3 wiperScale = Vector3.one;
@@ -22,7 +22,10 @@ namespace RotateCarve
         static readonly Vector2[] Focus = { new(.79f, .5f), new(.5f, .2f), new(.5f, .5f) };
         const float ArtY = 125;
         WiperView wipers;
-        readonly Pill[] levels = new Pill[3];
+        // The ice test reuses Starry Night.
+        static readonly int[] ArtByLevel = { 0, 1, 2, 0 };
+        readonly Pill[] levels = new Pill[ArtByLevel.Length];
+        Pill iceBadge;
         RectTransform root;
         Canvas canvas;
         Font font;
@@ -107,11 +110,11 @@ namespace RotateCarve
             root.anchorMin = root.anchorMax = root.pivot = Vector2.one * .5f;
             Layout();
             Label("K A Z I M A   A T Ö L Y E S İ    ·   360°", 21, 0, 220, 14, 10, "b9e3cf");
-            Image("Logo", logo, 21, 16, 180, 45);
-            for (int i = 0; i < 3; i++)
+            Image("Logo", logo, 21, 17, 172, 43);
+            for (int i = 0; i < levels.Length; i++)
             {
                 int level = i;
-                levels[i] = Button((i + 1).ToString(), 241 + 43 * i, 13, 36, 36, () => Load(level));
+                levels[i] = Button((i + 1).ToString(), 207 + 40 * i, 13, 36, 36, () => Load(level));
                 levels[i].Radius = 18;
             }
             title = Label("Tablo", 21, 70, 145, 20, 13);
@@ -121,10 +124,12 @@ namespace RotateCarve
             mask = new PaintMask(); layer = new Material(restoration);
             layer.SetTexture("_CutTex", mask.Texture);
             Image("Paint", paint, 32, ArtY, 320, 320).material = layer;
-            wipers = new WiperView(transform, wiperShader, curlShader, paint, mask);
+            wipers = new WiperView(transform, wiperShader, curlShader, iceShader, paint, mask);
             Image("Wipers", wipers.Texture, 32, ArtY, 320, 320);
             Image("Frame", frame, 0, ArtY - 32, 384, 384);
             chips = Box(root, "Chips", 32, ArtY, 320, 320).gameObject.AddComponent<Chips>(); chips.raycastTarget = false;
+            iceBadge = Shape("Ice counter", 0, 0, 18, 18, 5, "163e63", "eafbff");
+            Label("1", 0, 0, 18, 18, 14, "ffffff", TextAnchor.MiddleCenter, iceBadge.transform);
             meter = Shape("Meter", 21, 480, 62, 39, 13, "0c3a3f", "77a49a");
             degrees = Label("0°", 21, 480, 62, 39, 17, "ffdd91", TextAnchor.MiddleCenter);
             message = Label("Message", 94, 476, 269, 49, 14, "fff4db");
@@ -135,7 +140,7 @@ namespace RotateCarve
             });
             next = Button("İpucu", 264, 543, 99, 40, () =>
             {
-                if (Puzzle.Won) Load((Puzzle.Level + 1) % 3);
+                if (Puzzle.Won) Load((Puzzle.Level + 1) % levels.Length);
                 else { Puzzle.Hint(); Refresh(); }
             });
         }
@@ -159,14 +164,21 @@ namespace RotateCarve
             };
             Puzzle.Impact += (a, b, d) => Sound.OnImpact(Puzzle, a, b, d);
             Puzzle.Finished += Sound.Complete;
-            layer.SetTexture("_ArtTex", paintings[level]);
-            for (int i = 0; i < 3; i++) Light(levels[i], level == i);
+            layer.SetTexture("_ArtTex", paintings[ArtByLevel[level]]);
+            for (int i = 0; i < levels.Length; i++) Light(levels[i], level == i);
             dirty = true; Refresh(); Render();
         }
         void Refresh()
         {
             Board b = Puzzle;
-            title.text = b.Won ? Titles[b.Level] : "Tablo " + (b.Level + 1);
+            iceBadge.gameObject.SetActive(b.Frozen);
+            if (b.Frozen)
+            {
+                var arm = b.Arms[b.IceIndex];
+                var middle = (arm.Origin + arm.Tip(arm.Angle)) * .5f;
+                iceBadge.rectTransform.anchoredPosition = new Vector2(32 + middle.x - 9, -ArtY - middle.y + 10);
+            }
+            title.text = b.Won ? Titles[ArtByLevel[b.Level]] : "Tablo " + (b.Level + 1);
             float start = Min(198, 35 + title.preferredWidth);
             track.rectTransform.anchoredPosition = bar.rectTransform.anchoredPosition = new Vector2(start, -75);
             track.rectTransform.sizeDelta = new Vector2(309 - start, 10);
@@ -175,8 +187,8 @@ namespace RotateCarve
             degrees.text = b.Degrees + "°";
             meter.color = Hex(b.Degrees == 360 ? "ffe5a6" : "0c3a3f");
             degrees.color = Hex(b.Degrees == 360 ? "13534b" : "ffdd91");
-            message.text = b.Won ? Credits[b.Level] : b.Message;
-            next.GetComponentInChildren<Text>().text = b.Won ? (b.Level == 2 ? "İlk tablo" : "Sonraki →") : "İpucu";
+            message.text = b.Won ? Credits[ArtByLevel[b.Level]] : b.Message;
+            next.GetComponentInChildren<Text>().text = b.Won ? (b.Level == levels.Length - 1 ? "İlk tablo" : "Sonraki →") : "İpucu";
             Light(next, b.Won);
         }
         void Render()
@@ -185,10 +197,11 @@ namespace RotateCarve
             if (dirty) { mask.Refresh(b); dirty = false; }
             float elapsed = b.Won ? now - b.CompletedAt : 0;
             float zoom = SmoothStep(0, 1, (elapsed - 1) / .62f);
-            var art = paintings[b.Level];
+            int artIndex = ArtByLevel[b.Level];
+            var art = paintings[artIndex];
             var size = new Vector2(art.width, art.height);
             var cover = size / Min(size.x, size.y); var fit = size / Max(size.x, size.y);
-            var offset = Vector2.Lerp(Vector2.Scale(Vector2.one - cover, Focus[b.Level]), (Vector2.one - fit) * .5f, zoom);
+            var offset = Vector2.Lerp(Vector2.Scale(Vector2.one - cover, Focus[artIndex]), (Vector2.one - fit) * .5f, zoom);
             var scale = Vector2.Lerp(cover, fit, zoom);
             layer.SetVector("_Crop", new Vector4(1 / scale.x, 1 / scale.y, -offset.x / scale.x, -offset.y / scale.y));
             layer.SetFloat("_Reveal", SmoothStep(0, 1, (elapsed - .32f) / .68f));
@@ -203,8 +216,15 @@ namespace RotateCarve
         public void Press(Vector2 p)
         {
             if (Puzzle.Won || p.x < 0 || p.y < 0 || p.x > 320 || p.y > 320) return;
-            int id = Puzzle.Pick(p);
+            int id = Puzzle.Pick(p, includeFrozen: true);
             if (id < 0) return;
+            if (!Puzzle.CanMove(id))
+            {
+                drag = -1;
+                Puzzle.Message = Board.IceHint;
+                Refresh();
+                return;
+            }
             drag = Puzzle.Selected = Puzzle.Meter = id; Puzzle.Hit = -3;
             Vector2 v = p - Puzzle.Arms[id].Origin;
             center = v.magnitude < 9; lastAngle = Atan2(v.y, v.x);
@@ -222,7 +242,9 @@ namespace RotateCarve
         }
         void Turn(int id, float amount)
         {
+            bool frozen = Puzzle.Frozen;
             Puzzle.Move(id, amount, Time.unscaledTime);
+            if (frozen && !Puzzle.Frozen) Sound.BreakIce();
             if (Puzzle.Hit != -3) chips.Spark(Puzzle.Contact);
             if (Puzzle.Arms[id].Done) drag = -1;
             Refresh();
@@ -256,7 +278,7 @@ namespace RotateCarve
             if (Input.GetKeyDown(KeyCode.Space))
             {
                 do Puzzle.Selected = (Puzzle.Selected + 1) % Puzzle.Arms.Length;
-                while (Puzzle.Arms[Puzzle.Selected].Done);
+                while (!Puzzle.CanMove(Puzzle.Selected));
                 Puzzle.Meter = Puzzle.Selected; Refresh();
             }
             int direction = Input.GetKey(KeyCode.RightArrow) ? 1 : Input.GetKey(KeyCode.LeftArrow) ? -1 : 0;

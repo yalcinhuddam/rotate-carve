@@ -26,6 +26,28 @@ public static class BoardChecks
         Check(chain.Start == start && chain.End == end && b.Chained, "hint preserves attachments");
     }
 
+    static void CheckIce()
+    {
+        var b = new Board(3);
+        int id = b.IceIndex;
+        var ice = b.Arms[id];
+        float start = ice.Angle;
+        int sweeps = 0;
+        b.Carved += (arm, from, to) => sweeps++;
+        Check(b.Frozen && !b.CanMove(id) && b.Pick(ice.Tip(start)) == -1, "ice selection");
+        b.Move(id, Board.Tau, 0);
+        b.Hint();
+        Check(ice.Angle == start && b.Progress == 0 && sweeps == 0 && b.Selected != id, "ice lock");
+        b.Move(2, -Board.Tau, .1f);
+        Check(b.Hit == id && b.Frozen, "frozen scraper blocks movement");
+        b.Move(0, Board.Tau * .9f, .2f);
+        Check(b.Frozen && b.Cleared == 0, "partial sweep keeps ice");
+        b.Move(0, Board.Tau, .3f);
+        Check(!b.Frozen && b.IceBrokenAt == .3f && b.CanMove(id) && b.Pick(ice.Tip(start)) == id, "ice release");
+        b.Move(id, .1f, .4f);
+        Check(ice.Angle > start && b.IceBrokenAt == .3f && new Board(3).Frozen, "thaw and reset");
+    }
+
     [MenuItem("Rotate Carve/Check puzzles")]
     public static void Run()
     {
@@ -40,12 +62,13 @@ public static class BoardChecks
         Check(Mathf.Abs(b.Arms[1].Extent - 1) < .0001f, "backtracking");
         CheckTether(1, 0, 1);
         CheckTether(2, 2, 5);
-        int[][] routes = { new[] { -2, 1, -4, 3 }, new[] { 3, -1, 4, -2 }, new[] { -1, 3, 2, 6, -5, 4 } };
-        for (int k = 0; k < 3; k++)
+        CheckIce();
+        int[][] routes = { new[] { -2, 1, -4, 3 }, new[] { 3, -1, 4, -2 }, new[] { -1, 3, 2, 6, -5, 4 }, new[] { 1, 2, 5, 4, 3 } };
+        for (int k = 0; k < routes.Length; k++)
         {
             b = new Board(k);
-            Check(b.Chained == (k > 0), "chain");
-            foreach (var a in b.Arms) Check(b.Pick(a.Tip(a.Angle)) == Array.IndexOf(b.Arms, a), "selection");
+            Check(b.Chained == (k == 1 || k == 2), "chain");
+            foreach (var a in b.Arms) Check(b.Pick(a.Tip(a.Angle), includeFrozen: true) == Array.IndexOf(b.Arms, a), "selection");
             b.Hint(); Check(b.Progress == 0, "hint mutation");
             if (k == 2) b.Move(1, 120 * Mathf.Deg2Rad, 0);
             foreach (int step in routes[k])
@@ -53,9 +76,10 @@ public static class BoardChecks
                 // Move the far attachment into the window where the short arm can turn.
                 if (k == 1 && step == -1) b.Move(1, -25 * Mathf.Deg2Rad, .5f);
                 if (k == 2 && step == 3) b.Move(5, -20 * Mathf.Deg2Rad, .5f);
+                if (k == 3 && step == 5) b.Move(2, -100 * Mathf.Deg2Rad, 2);
                 int index = Math.Abs(step) - 1;
                 for (int j = 0; j < 73; j++) b.Move(index, Math.Sign(step) * Mathf.Deg2Rad * 5, 1);
-                Check(b.Chained == (k > 0 && b.Cleared == 1), "only a linked arm releases the chain");
+                Check(b.Chained == ((k == 1 || k == 2) && b.Cleared == 1), "only a linked arm releases the chain");
                 Check(b.Arms[index].Done, "route " + k + " step " + step + " hit " + b.Hit);
             }
             Check(b.Won && Mathf.Approximately(b.Progress, 1), "win " + k);

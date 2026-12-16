@@ -29,6 +29,11 @@ namespace RotateCarve
         public static Vector2 Direction(float a) => new Vector2(Cos(a), Sin(a));
         public readonly int Level;
         public readonly Arm[] Arms;
+        public readonly int IceIndex = -1;
+        public bool Frozen => IceIndex >= 0 && Cleared == 0;
+        public float IceBrokenAt { get; private set; } = float.PositiveInfinity;
+        public bool CanMove(int id) => !Arms[id].Done && !(Frozen && id == IceIndex);
+        public const string IceHint = "Buzu kırmak için başka bir kazıyıcıyla tam tur at.";
         // The short attachment turns with the first arm, the long one with the second.
         // Gameplay uses the straight-line limit, independent of the visual simulation.
         public sealed class Tether
@@ -92,6 +97,12 @@ namespace RotateCarve
                     Chain = new Tether(Arms[2], Arms[5], 108);
                     Message = "Sağdaki zinciri gevşetip bağlı kazıyıcılardan biriyle tam tur at.";
                     break;
+                case 3:
+                    Arms = new Arm[] { new(80,82,72,142), new(233,91,69,-47), new(173,151,69,32),
+                        new(83,237,73,300), new(235,234,74,185) };
+                    IceIndex = 1;
+                    Message = IceHint;
+                    break;
                 default: throw new ArgumentOutOfRangeException(nameof(level));
             }
         }
@@ -106,7 +117,7 @@ namespace RotateCarve
             Vector2 d = b - a;
             return a + d * Clamp01(Vector2.Dot(p - a, d) / d.sqrMagnitude);
         }
-        public int Pick(Vector2 p)
+        public int Pick(Vector2 p, bool includeFrozen = false)
         {
             float minimum = 17 + Rail;
             int best = -1;
@@ -117,7 +128,7 @@ namespace RotateCarve
                 float d = Vector2.Distance(p, Nearest(p, a.Origin, a.Tip(a.Angle)));
                 if (d < minimum) { best = i; minimum = d; }
             }
-            return best;
+            return best == IceIndex && Frozen && !includeFrozen ? -1 : best;
         }
 
         static bool Touch(Vector2 a, Vector2 b, float r, float s, out Vector2 point)
@@ -138,10 +149,11 @@ namespace RotateCarve
                 Arm other = Arms[i];
                 if (other.Done || i == id) continue;
                 Vector2 q = other.Tip(other.Angle), u = other.Origin;
-                if (Touch(p, Nearest(p, u, q), Rail, Rail, out point) ||
-                   Touch(q, Nearest(q, o, p), Rail, Rail, out point) ||
-                   Touch(u, Nearest(u, o, p), Hub, Rail, out point) ||
-                   Touch(o, Nearest(o, u, q), Hub, Rail, out point)) return i;
+                float frost = Frozen && i == IceIndex ? 3 : 0;
+                if (Touch(p, Nearest(p, u, q), Rail, Rail + frost, out point) ||
+                   Touch(q, Nearest(q, o, p), Rail + frost, Rail, out point) ||
+                   Touch(u, Nearest(u, o, p), Hub + frost, Rail, out point) ||
+                   Touch(o, Nearest(o, u, q), Hub, Rail + frost, out point)) return i;
             }
             if (Chained && Chain.Limits(t, angle)) return -1;
             return -3;
@@ -150,7 +162,7 @@ namespace RotateCarve
         public void Move(int id, float delta, float now)
         {
             Arm t = Arms[id];
-            if (Won || t.Done || Abs(delta) < 1e-7f) return;
+            if (Won || !CanMove(id) || Abs(delta) < 1e-7f) return;
             float from = t.Angle;
             float target = delta > 0 ? Min(t.Low + Tau, from + delta) : Max(t.High - Tau, from + delta);
             int steps = Max(1, CeilToInt(Abs(target - from) * (t.Radius + Rail) / .55f));
@@ -189,13 +201,16 @@ namespace RotateCarve
             if (fresh) Carved?.Invoke(t, edge, t.Angle);
             if (t.Extent >= Tau - .00001f)
             {
+                bool brokeIce = Frozen;
+                if (brokeIce) IceBrokenAt = now;
                 bool freed = Chained && Chain.Release(t, now);
                 t.Done = true; t.Removed = now; Cleared++; Hit = -3;
                 if (Won) CompletedAt = now;
                 else
                 {
-                    Selected = Array.FindIndex(Arms, a => !a.Done);
-                    Message = freed ? "Tam tur! Zincir koptu." : "Tam tur! Sıradaki kazıyıcıyı seç.";
+                    Selected = brokeIce ? IceIndex : Array.FindIndex(Arms, a => !a.Done);
+                    Message = brokeIce ? "Buz kırıldı! Sağ üstteki kazıyıcı artık serbest." :
+                        freed ? "Tam tur! Zincir koptu." : "Tam tur! Sıradaki kazıyıcıyı seç.";
                 }
                 Finished?.Invoke(Won);
             }
@@ -211,7 +226,8 @@ namespace RotateCarve
                     Impact?.Invoke(id, obstacle, delta); lastThud = now;
                 }
                 Hit = obstacle; Owner = id; Contact = point; HitAt = now;
-                Message = Hit == -1 ? "Zincir gerildi. Diğer bağlı kazıyıcıyı yaklaştır." :
+                Message = Frozen && Hit == IceIndex ? IceHint :
+                    Hit == -1 ? "Zincir gerildi. Diğer bağlı kazıyıcıyı yaklaştır." :
                     Hit == -2 ? "Çerçeveye dayandın." : "Temas! Diğer kazıyıcıyı geri çekip geçidi aç.";
             }
             else
@@ -232,7 +248,7 @@ namespace RotateCarve
         {
             if (Won) return;
             var live = new List<int>();
-            for (int i = 0; i < Arms.Length; i++) if (!Arms[i].Done) live.Add(i);
+            for (int i = 0; i < Arms.Length; i++) if (CanMove(i)) live.Add(i);
             live.Sort((a, b) => Arms[a].Extent == Arms[b].Extent ? a.CompareTo(b) : Arms[b].Extent.CompareTo(Arms[a].Extent));
             foreach (int i in live)
             {

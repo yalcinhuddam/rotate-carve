@@ -11,11 +11,12 @@ namespace RotateCarve
         const int SheetVertices = (Columns + 1) * (Rows + 1);
         const int MaxFalling = 24;
         const float ReleaseDelay = .2f;
+        const float RadiusScale = .88f;
 
         sealed class Roll
         {
             public int first = -1;
-            public float middle, width, start;
+            public float middle, width, start, born, regrowAt;
         }
 
         sealed class Falling
@@ -40,7 +41,7 @@ namespace RotateCarve
         Board.Arm arm;
         public Board.Arm Source => arm;
         int direction;
-        float angle, travel, lastMove, step;
+        float angle, travel, lastMove, step, nextDrop;
         bool dirty, restart;
         Matrix4x4 pose;
         Vector3 tangent;
@@ -96,20 +97,24 @@ namespace RotateCarve
 
         void BeginRolls()
         {
+            nextDrop = 0;
             float start = Board.Hub + 1;
-            pieces = Max(2, RoundToInt((arm.Radius - start) / 13));
-            step = (arm.Radius - 3 - start) / pieces;
+            // Leave a little space between curls without widening the remaining rolls.
+            int fullCount = Max(3, RoundToInt((arm.Radius - start) / 13));
+            pieces = Max(3, fullCount - 1);
+            float span = arm.Radius - 3 - start;
+            step = span / fullCount;
             float left = start;
             for (int i = 0; i < pieces; i++)
             {
                 float split = i == pieces - 1 ? 0 : .26f * Sin(2.44f * i + arm.Radius);
-                float right = start + step * (i + 1 + split);
+                float right = start + span * (i + 1 + split) / pieces;
                 if (i == rolls.Count) rolls.Add(new Roll());
                 var roll = rolls[i];
                 roll.middle = (left + right) * .5f;
-                roll.width = right - left;
+                roll.width = (right - left) * pieces / fullCount;
                 roll.first = -1;
-                roll.start = 0;
+                roll.start = roll.regrowAt = 0;
                 left = right;
             }
         }
@@ -129,20 +134,42 @@ namespace RotateCarve
                 if (stop) arm = null;
                 else BeginRolls();
             }
-            dirty = restart = false;
             Vector2 axis = Board.Direction(angle);
             Vector2 forward = Vector2.Perpendicular(axis) * direction;
+            // Shed one roll at a time on fresh paint. Age lets the slower inner rolls
+            // take their turn even when the scraper is moving very slowly.
+            Roll candidate = null;
+            float best = 1;
             for (int i = 0; i < pieces; i++)
             {
                 var roll = rolls[i];
                 bool gap = mask.IsCleared(arm.Origin + axis * roll.middle + forward * (Board.Rail + 3));
-                float length = (travel - roll.start) * roll.middle;
-                if (gap || (roll.first >= 0 && length >= 34 + (i * 11 % 19)))
+                if (gap || now < roll.regrowAt)
                 {
                     Drop(roll, now);
                     roll.start = travel;
+                    continue;
+                }
+                if (!dirty || roll.first < 0 || now < nextDrop) continue;
+                float age = now - roll.born;
+                float length = (travel - roll.start) * roll.middle;
+                float score = age / .55f + length / 24f;
+                if (age >= .08f && score >= best)
+                {
+                    candidate = roll;
+                    best = score;
                 }
             }
+            if (candidate != null)
+            {
+                Drop(candidate, now);
+                candidate.start = travel;
+                // Leave a visible gap before new paint curls up in the same spot.
+                float variation = Sin(candidate.middle + now * 8);
+                candidate.regrowAt = now + .105f + .025f * variation;
+                nextDrop = now + .12f + .035f * variation;
+            }
+            dirty = restart = false;
 
             points.Clear(); uv.Clear(); colors.Clear(); triangles.Clear();
             pose = nextPose;
@@ -152,8 +179,9 @@ namespace RotateCarve
                 var roll = rolls[i];
                 float distance = (travel - roll.start) * roll.middle;
                 float size = Sqrt(Clamp01(distance / (11 + i % 3 * 3)));
-                float radius = (3 + .75f * Sin(i * 4.1f + .13f * distance)) * size * Sqrt(roll.width / step);
+                float radius = (3 + .75f * Sin(i * 4.1f + .13f * distance)) * size * Sqrt(roll.width / step) * RadiusScale;
                 if (radius < .18f) continue;
+                if (roll.first < 0) roll.born = now;
                 roll.first = points.Count;
                 Strip(roll.middle, roll.width, radius, size, i, axis, forward);
             }

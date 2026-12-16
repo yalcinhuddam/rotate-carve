@@ -18,13 +18,16 @@ namespace RotateCarve
         readonly List<Part> models = new();
         readonly Part chain;
         readonly PaintMask mask;
+        readonly Shader iceShader;
+        IceShell ice;
         public PaintCurls Curls { get; }
         Board current;
         public RenderTexture Texture { get; }
 
-        public WiperView(Transform parent, Shader shader, Shader curlShader, Texture paint, PaintMask mask)
+        public WiperView(Transform parent, Shader shader, Shader curlShader, Shader iceShader, Texture paint, PaintMask mask)
         {
             this.mask = mask;
+            this.iceShader = iceShader;
             root = new GameObject("3D Wipers").transform;
             root.SetParent(parent, false);
             camera = new GameObject("Wiper Camera").AddComponent<Camera>();
@@ -142,6 +145,12 @@ namespace RotateCarve
         {
             Curls.Clear();
             current = board;
+            ice?.Hide();
+            if (board.Frozen)
+            {
+                ice ??= new IceShell(root, ModelLayer, iceShader);
+                ice.Bind(board.Arms[board.IceIndex]);
+            }
             links = null;
             if (board.Chained)
             {
@@ -191,12 +200,15 @@ namespace RotateCarve
                 var rotation = Quaternion.AngleAxis(-arm.Angle * Rad2Deg, Vector3.forward);
                 redraw |= scale > 0 ? model.Show(rotation, wiperScale * scale, finish) : model.Hide();
             }
+            if (board.IceIndex >= 0 && ice != null)
+                redraw |= ice.Render(models[board.IceIndex].Model, now - board.IceBrokenAt);
             redraw |= Curls.Render(moving, mask, now);
             if (redraw && !camera.enabled) camera.Render();
         }
 
         public void Dispose()
         {
+            ice?.Dispose();
             Curls.Dispose();
             if (camera) camera.targetTexture = null;
             Texture.Release();

@@ -9,7 +9,7 @@ namespace RotateCarve
     {
         const int Rate = 44100;
         AudioSource effects, metal, rub;
-        AudioClip strike, thud, scrape, pop, chime, grain;
+        AudioClip strike, thud, scrape, pop, chime, grain, ice;
         AudioClip[] notes;
         public bool Muted { get; private set; }
         float fade;
@@ -53,6 +53,29 @@ namespace RotateCarve
                 samples[i] = v * Min(1, t / .0004f) * Min(1, (samples.Length - i) / 250f);
             }
             return Clip("Steel", samples);
+        }
+        static AudioClip IceCrack()
+        {
+            var random = new System.Random(42);
+            var samples = new float[Rate / 2];
+            for (int i = 0; i < 10; i++)
+            {
+                int start = i == 0 ? 0 : random.Next(Rate / 5);
+                float hz = random.Next(1900, 6000);
+                for (int j = start; j < samples.Length; j++)
+                {
+                    float t = (j - start) / (float)Rate;
+                    samples[j] += .052f * Sin(Board.Tau * hz * t) * Exp(-29 * t)
+                        + (float)(random.NextDouble() - .5) * (i == 0 ? .75f : .22f) * Exp(-145 * t);
+                }
+            }
+            return Clip("Ice crack", samples);
+        }
+        public void BreakIce()
+        {
+            if (Muted) return;
+            if (!ice) ice = IceCrack();
+            effects.PlayOneShot(ice);
         }
         void Awake()
         {
