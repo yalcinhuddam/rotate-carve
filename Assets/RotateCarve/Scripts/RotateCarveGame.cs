@@ -5,6 +5,45 @@ using static UnityEngine.Mathf;
 
 namespace RotateCarve
 {
+    // One pointer gesture. The target keeps following the pointer even at a stop.
+    public struct ScraperDrag
+    {
+        readonly Board.Arm arm;
+        float target;
+        float? previousAngle;
+
+        public ScraperDrag(Board.Arm arm, Vector2 point)
+        {
+            this.arm = arm;
+            target = arm.Angle;
+            Vector2 offset = point - arm.Origin;
+            previousAngle = offset.sqrMagnitude > 0 ? Atan2(offset.y, offset.x) : null;
+        }
+
+        public float Advance(Vector2 point)
+        {
+            Vector2 offset = point - arm.Origin;
+            if (offset.sqrMagnitude == 0)
+            {
+                // There is no direction at the exact pivot.
+                previousAngle = null;
+                return 0;
+            }
+            float angle = Atan2(offset.y, offset.x);
+            float delta = angle - (previousAngle ?? angle);
+            previousAngle = angle;
+            if (delta > PI) delta -= Board.Tau;
+            if (delta <= -PI) delta += Board.Tau;
+
+            float pending = target - arm.Angle;
+            target += delta * Clamp01(offset.magnitude / (.85f * arm.Radius));
+            float remaining = target - arm.Angle;
+            // Obstacles are stationary during a drag. Don't replay the same impact.
+            if (Abs(pending) > 1e-6f && pending * remaining > 0) return 0;
+            return remaining;
+        }
+    }
+
     public sealed class RotateCarveGame : MonoBehaviour
     {
         public Texture2D paint, frame, logo;
@@ -36,8 +75,9 @@ namespace RotateCarve
         Pill bar, meter, next, volume;
         Texture2D gradient;
         int drag = -1, pointer = -1;
-        float lastAngle, nextKey;
-        bool center, dirty;
+        ScraperDrag gesture;
+        float nextKey;
+        bool dirty;
         Rect safe;
         Vector2 screen;
         static Color Hex(string hex) { ColorUtility.TryParseHtmlString("#" + hex, out var c); return c; }
@@ -226,19 +266,14 @@ namespace RotateCarve
                 return;
             }
             drag = Puzzle.Selected = Puzzle.Meter = id; Puzzle.Hit = -3;
-            Vector2 v = p - Puzzle.Arms[id].Origin;
-            center = v.magnitude < 9; lastAngle = Atan2(v.y, v.x);
+            gesture = new ScraperDrag(Puzzle.Arms[id], p);
             Puzzle.Message = "Kazıyıcıyı iki yönde de döndürebilirsin."; Refresh();
         }
         public void Slide(Vector2 p)
         {
             if (drag < 0) return;
-            Vector2 v = p - Puzzle.Arms[drag].Origin;
-            if (v.magnitude < 9) { center = true; return; }
-            float angle = Atan2(v.y, v.x), diff = angle - lastAngle;
-            lastAngle = angle;
-            if (center) { center = false; return; }
-            if (Abs(diff) > 1e-6f) Turn(drag, Atan2(Sin(diff), Cos(diff)));
+            float amount = gesture.Advance(p);
+            if (Abs(amount) > 1e-6f) Turn(drag, amount);
         }
         void Turn(int id, float amount)
         {

@@ -98,7 +98,9 @@ Tek sahne, C# ve Unity UI (uGUI) kullanılır. HTML, tarayıcı, WebView veya ç
 
 ### Girdi, çarpışma ve ipucu
 
-- `Press`, `Slide` ve `Turn` girdi zinciridir. `Board.Pick` en yakın aktif silecek doğru parçasını seçer. Merkez çizgisine seçim toleransı `17 + Rail = 22,5` birimdir. Pivota 9 birimden yakın sürüklemede açı güncellenmez. Merkezden çıkınca ilk konum yeni referans alınır. Bu, ani yön sıçramasını önler.
+- `Press`, `Slide` ve `Turn` girdi zinciridir. `Board.Pick` en yakın aktif silecek doğru parçasını seçer. Merkez çizgisine seçim toleransı `17 + Rail = 22,5` birimdir.
+- `ScraperDrag` her sürüklemede kazıyıcının mevcut açısından başlar. Ardışık işaretçi açılarının en kısa farkını `min(1, uzaklık / (0,85 × yarıçap))` ile çarparak hedef açıya ekler. Tam pivotta yön tanımsız olduğu için bir sonraki konum yeni referans olur.
+- Engel varken hedef açı parmağı izler, kazıyıcı son geçerli açıda durur. Geri dönmek için parmakla temas açısını geri geçmek veya bırakıp yeniden tutmak gerekir. Bırakınca otomatik hizalama yapılmaz.
 - Aynı anda tek sürükleme izlenir. `ScreenPointToLocalPointInRectangle` ile ekran konumu tahtaya çevrilir. Bir parmağın kimliği saklanır. Odak kaybı ve bırakma sürüklemeyi sonlandırır.
 - `Hub = 8,5` ve `Rail = 5,5`. Hareketli uç, gövde ve sabit pivotlar için en yakın nokta ve mesafe testi uygulanır. Kenar kontrolünde uç, tahta sınırından en az `Rail` kadar içeride olmalıdır. Uç ve gövde çarpışmaları iki yönlü hesaplanır.
 - Hareket yolunda yaklaşık 0,55 birimlik alt adımlar kullanılır. Engel bulununca son güvenli açı 16 ikili arama adımıyla belirlenir. Hızlı sürüklemede parçaların iç içe geçmemesi bu örneklemeye dayanır. `Hit` kodları `−3` serbest, `−2` çerçeve, `−1` zincir, sıfır ve üzeri diğer sileceğin dizi indeksidir.

@@ -6,6 +6,37 @@ using RotateCarve;
 public static class BoardChecks
 {
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
+    static void CheckDrag()
+    {
+        var arm = new Board.Arm(100, 100, 80, 0);
+        Vector2 Point(float degrees, float fraction = 1) =>
+            arm.Origin + Board.Direction(degrees * Mathf.Deg2Rad) * (arm.Radius * fraction);
+        void Expect(float radians, float degrees, string label) =>
+            Check(Mathf.Abs(radians * Mathf.Rad2Deg - degrees) < .001f, label);
+
+        var drag = new ScraperDrag(arm, Point(175));
+        Expect(drag.Advance(Point(-175, .85f)), 10, "wrap at full speed");
+        arm.Angle = 10 * Mathf.Deg2Rad;
+        Expect(drag.Advance(Point(165, .425f)), -10, "reverse at half speed");
+        arm.Angle = 0;
+        Expect(drag.Advance(Point(175, .085f)), 1, "fine input near pivot");
+        arm.Angle = Mathf.Deg2Rad;
+        Expect(drag.Advance(arm.Origin), 0, "pivot");
+        Expect(drag.Advance(Point(0)), 0, "exit pivot without jumping");
+
+        var b = new Board(0);
+        arm = b.Arms[0];
+        float start = arm.Angle * Mathf.Rad2Deg;
+        drag = new ScraperDrag(arm, Point(start));
+        b.Move(0, drag.Advance(Point(start - 150)), 0);
+        Check(b.Hit == 1, "drag stops at other arm");
+        float stop = arm.Angle * Mathf.Rad2Deg;
+        Expect(drag.Advance(Point(stop - 10)), 0, "pointer still beyond stop");
+        Expect(drag.Advance(Point(stop + 5)), 5, "pointer clears stop");
+        drag = new ScraperDrag(arm, Point(stop - 3));
+        Expect(drag.Advance(Point(stop + 2)), 5, "new grip resets target");
+    }
+
     static void CheckTether(int level, int upper, int lower)
     {
         var b = new Board(level);
@@ -51,6 +82,7 @@ public static class BoardChecks
     [MenuItem("Rotate Carve/Check puzzles")]
     public static void Run()
     {
+        CheckDrag();
         var b = new Board(0);
         int hits = 0;
         b.Impact += (a, c, d) => hits++;
