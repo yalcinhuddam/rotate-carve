@@ -13,7 +13,7 @@ namespace RotateCarve
         readonly Camera camera;
         readonly Material normal, selected, contact, silver;
         readonly Dictionary<(float radius, bool hub), Mesh> meshes = new();
-        readonly Dictionary<(int, int), ChainMesh> chains = new();
+        readonly Dictionary<(float length, int slot), ChainMesh> chains = new();
         readonly ChainMesh[] links = new ChainMesh[2];
         readonly Part[] ropes = new Part[2];
         readonly MechanismView mechanisms;
@@ -69,6 +69,7 @@ namespace RotateCarve
                 var material = new Material(shader) { name = label };
                 material.SetColor("_Enamel", color);
                 material.SetFloat("_Hub", Board.Hub);
+                material.SetFloat("_GripRadius", WiperMesh.GripRadius);
                 return material;
             }
             normal = Finish("Turquoise", new Color32(9, 201, 194, 255));
@@ -188,10 +189,10 @@ namespace RotateCarve
                 var tether = i == 0 ? board.Chain : board.SecondChain;
                 links[i] = null;
                 if (tether == null) continue;
-                if (!chains.TryGetValue((board.PrototypeIndex, i), out links[i]))
+                if (!chains.TryGetValue((tether.Length, i), out links[i]))
                 {
                     links[i] = new ChainMesh(tether.Length);
-                    chains.Add((board.PrototypeIndex, i), links[i]);
+                    chains.Add((tether.Length, i), links[i]);
                 }
                 links[i].Reset(tether);
                 ropes[i].Bind(links[i].Mesh, links[i].Origin);

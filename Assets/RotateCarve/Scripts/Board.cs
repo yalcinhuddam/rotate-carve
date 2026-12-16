@@ -13,7 +13,7 @@ namespace RotateCarve
         {
             public Vector2 Origin { get; internal set; }
             public const int MaxBlades = 4;
-            public readonly int Blades;
+            public readonly int Blades, TurnSign;
             // Equally spaced blades share one unwrapped angle. One pitch clears the disc.
             public readonly float Radius, Pitch;
             public float Angle, Low, High;
@@ -21,10 +21,11 @@ namespace RotateCarve
             public float Removed;
             public float Extent => Done ? Pitch : High - Low;
             public float Progress => Extent / Pitch;
-            public Arm(int x, int y, int radius, int degrees, int blades = 1)
+            public Arm(int x, int y, int radius, int degrees, int blades = 1, int turnSign = 0)
             {
                 if (blades < 1 || blades > MaxBlades) throw new ArgumentOutOfRangeException(nameof(blades));
                 Blades = blades;
+                TurnSign = turnSign;
                 Pitch = Tau / blades;
                 Origin = new Vector2(x, y);
                 Radius = radius;
@@ -43,10 +44,13 @@ namespace RotateCarve
         public int PlayHeight => IsPrototype ? Width : Height;
         public readonly Arm[] Arms;
         public readonly int IceIndex = -1;
-        public bool Frozen => IceIndex >= 0 && Cleared == 0;
+        public readonly int IceGoal;
+        public int IceRemaining => Max(0, IceGoal - Cleared);
+        public bool Frozen => IceRemaining > 0;
         public float IceBrokenAt { get; private set; } = float.PositiveInfinity;
         public bool CanMove(int id) => !Arms[id].Done && !(Frozen && id == IceIndex) && !(Locked && id == 1);
-        public const string IceHint = "Buzu kırmak için başka bir kazıyıcıyı bitir.";
+        public string IceHint => IceRemaining == 1 ? "Buzu kırmak için bir kazıyıcı daha bitir." :
+            $"Buzu kırmak için {IceRemaining} kazıyıcı daha bitir.";
         // The short attachment turns with the first arm, the long one with the second.
         // Gameplay uses the straight-line limit, independent of the visual simulation.
         public sealed class Tether
@@ -100,7 +104,9 @@ namespace RotateCarve
             {
                 var stage = Campaign.Get(level);
                 Arms = stage.CreateArms();
+                Chain = stage.CreateChain(Arms);
                 IceIndex = stage.Ice;
+                IceGoal = stage.IceGoal;
                 Selected = Meter = Max(0, Campaign.GuideArm(level));
                 Message = stage.Prompt;
                 return;
@@ -127,6 +133,7 @@ namespace RotateCarve
                     Arms = new Arm[] { new(80,82,72,142), new(233,91,69,-47), new(173,151,69,32),
                         new(83,237,73,300), new(235,234,74,185) };
                     IceIndex = 1;
+                    IceGoal = 1;
                     Message = IceHint;
                     break;
                 case 4:
@@ -307,12 +314,13 @@ namespace RotateCarve
 
             if (t.Extent >= t.Pitch - .00001f)
             {
-                bool brokeIce = Frozen;
-                if (brokeIce) IceBrokenAt = now;
+                bool wasFrozen = Frozen;
                 bool freed = Chained && Chain.Release(t, now);
                 if (SecondChain != null) freed |= SecondChain.Release(t, now);
                 Remove(t, now);
                 if (pair != null) Remove(pair, now);
+                bool brokeIce = wasFrozen && !Frozen;
+                if (brokeIce) IceBrokenAt = now;
                 if (PrototypeIndex == 5 && id == 1) ButtonDown = GateOpen = false;
                 Hit = -3;
                 if (Won) CompletedAt = now;
@@ -320,6 +328,7 @@ namespace RotateCarve
                 {
                     Selected = brokeIce ? IceIndex : NextAvailable(Arms.Length - 1);
                     Message = brokeIce ? "Buz kırıldı! Donan kol artık serbest." :
+                        Frozen ? IceHint :
                         freed && SecondChain != null ? "İki zincir de koptu! Kalan kollar serbest." :
                         freed ? "Tam tur! Zincir koptu." : "Tamamlandı! Sıradaki kazıyıcıyı seç.";
                 }
@@ -337,7 +346,7 @@ namespace RotateCarve
                     Impact?.Invoke(id, obstacle, delta); lastThud = now;
                 }
                 Hit = obstacle; Owner = id; Contact = point; HitAt = now;
-                Message = Hit <= -4 ? Instruction : Frozen && Hit == IceIndex ? IceHint :
+                Message = Hit == -4 ? DirectionHint(id) : Hit <= -4 ? Instruction : Frozen && Hit == IceIndex ? IceHint :
                     Hit == -1 ? "Zincir gerildi. Diğer bağlı kazıyıcıyı yaklaştır." :
                     Hit == -2 ? "Çerçeveye dayandın." : "Temas! Diğer kazıyıcıyı geri çekip geçidi aç.";
             }

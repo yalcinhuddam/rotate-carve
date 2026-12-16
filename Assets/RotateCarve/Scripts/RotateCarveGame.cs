@@ -77,12 +77,14 @@ namespace RotateCarve
         Material layer;
         PaintMask mask;
         Chips chips;
-        Text title, message, volume;
+        Text title, message, volume, iceCount;
+        int displayedIce;
+        float icePulseAt;
         Pill iceBadge, pause;
         CanvasGroup notice, stageTag;
         TurnGuide guide;
         float noticeUntil, stageUntil;
-        bool ExpandedBoard => !Puzzle.IsPrototype && Puzzle.Level < 10;
+        bool ExpandedBoard => !Puzzle.IsPrototype;
         int drag = -1, pointer = -1;
         enum Grip { Arm, Ring, Screw }
         Grip grip;
@@ -158,7 +160,7 @@ namespace RotateCarve
             }
             if (Puzzle.IsPrototype) { lo = Vector2.zero; hi = Vector2.one * Board.Width; }
             Vector2 span = hi - lo, mid = (hi + lo) * .5f;
-            // The first ten boards use temporary labels and can reach the safe edges.
+            // Campaign boards use temporary labels and can reach the safe edges.
             float verticalPadding = ExpandedBoard ? 10 : 58;
             float zoom = Min((Min(units.x, 370) - 8) / span.x, (units.y - verticalPadding) / span.y);
             // A single introductory arm should not be magnified to fill the whole width.
@@ -198,7 +200,7 @@ namespace RotateCarve
             guide.raycastTarget = false;
             iceBadge = Shape(root, "Ice counter", 0, 0, 18, 18, 6, "163e63");
             iceBadge.Border = Hex("eafbff");
-            Label("1", 0, 0, 18, 18, 14, "ffffff", TextAnchor.MiddleCenter, iceBadge.transform);
+            iceCount = Label("", 0, 0, 18, 18, 14, "ffffff", TextAnchor.MiddleCenter, iceBadge.transform);
 
             hud = Box(ui.transform, "HUD", 0, 0, 320, 510);
             hud.anchorMin = hud.anchorMax = hud.pivot = Vector2.one * .5f;
@@ -278,6 +280,8 @@ namespace RotateCarve
         public void Load(int level)
         {
             Sound.ResetSounds(); chips.Clear(); drag = pointer = -1;
+            displayedIce = 0;
+            icePulseAt = float.NegativeInfinity;
 #if UNITY_EDITOR
             Puzzle = new Board(level, prototypeBoards);
 #else
@@ -319,6 +323,12 @@ namespace RotateCarve
             iceBadge.gameObject.SetActive(b.Frozen);
             if (b.Frozen)
             {
+                if (displayedIce != b.IceRemaining)
+                {
+                    if (displayedIce > 0) icePulseAt = Time.unscaledTime;
+                    displayedIce = b.IceRemaining;
+                    iceCount.text = displayedIce.ToString();
+                }
                 var arm = b.Arms[b.IceIndex];
                 var middle = arm.Blades > 1 ? arm.Origin : (arm.Origin + arm.Tip(arm.Angle)) * .5f;
                 iceBadge.rectTransform.anchoredPosition = new Vector2(middle.x - 9, -middle.y + 10);
@@ -343,6 +353,11 @@ namespace RotateCarve
         void Render()
         {
             var b = Puzzle; float now = Time.unscaledTime;
+            if (b.Frozen)
+            {
+                float pulse = Sin(PI * Clamp01((now - icePulseAt) / .34f));
+                iceBadge.rectTransform.localScale = Vector3.one * (1 + .32f * pulse);
+            }
             if (dirty) { mask.Refresh(b); dirty = false; }
             float elapsed = b.Won ? now - b.CompletedAt : 0;
             stageTag.alpha = !ExpandedBoard || b.Won ? 1 : Clamp01((stageUntil - now) * 3);
@@ -392,7 +407,7 @@ namespace RotateCarve
             if (!Puzzle.CanMove(id))
             {
                 drag = -1;
-                Puzzle.Message = Puzzle.Frozen ? Board.IceHint : Puzzle.Instruction;
+                Puzzle.Message = Puzzle.Frozen ? Puzzle.IceHint : Puzzle.Instruction;
                 Sound.Click();
                 ShowNotice(Puzzle.Message);
                 Refresh();
@@ -403,6 +418,7 @@ namespace RotateCarve
             if (ExpandedBoard) stageUntil = 0;
             gesture = new ScraperDrag(Puzzle.Arms[id], p);
             Puzzle.Message = grip == Grip.Ring ? "Halkayı çevirerek kola yer aç." :
+                Puzzle.Ratchet(id) != 0 ? Puzzle.DirectionHint(id) :
                 Puzzle.PrototypeIndex < 4 || Puzzle.Unlocked || Puzzle.GateOpen && Puzzle.PrototypeIndex == 9
                 ? "Kazıyıcıyı iki yönde de döndürebilirsin." : Puzzle.Instruction;
             Refresh();

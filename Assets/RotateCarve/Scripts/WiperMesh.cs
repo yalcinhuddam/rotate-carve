@@ -98,9 +98,14 @@ namespace RotateCarve
     // Local +X runs from the pivot to the tip.
     internal sealed class WiperMesh : HardwareMesh
     {
+        // Visual only. Inset the pad so its far edge stays at the old cap's reach.
+        public const float GripRadius = 9.5f;
+        public const float GripInset = GripRadius - Board.Rail;
+
         public Mesh Build(float length, bool includeHub = true)
         {
             float r = Board.Rail, hub = Board.Hub;
+            float gripX = length - GripInset;
             Shadow(length, r);
             // The two outer lips meet the paint at the limits of the collision capsule.
             Part(0, length, 1.95f, 1, .25f, 1.65f, .3f, Graphite);
@@ -109,21 +114,14 @@ namespace RotateCarve
             Part(0, length, 1.85f, 1, 1.55f, 3.35f, .52f, Enamel);
             for (int i = 1; i <= 3; i++)
             {
-                float x = Lerp(hub, length - 5, i * .25f);
+                float x = Lerp(hub, gripX - GripRadius, i * .25f);
                 Disc(1.7f, 3.05f, 3.5f, .22f, Graphite, x);
                 Disc(1.48f, 3.46f, 4, .48f, Steel, x);
                 Part(-.88f, .88f, .22f, .18f, 3.99f, 4.06f, .05f, Rubber, .4f, x);
                 Part(-.88f, .88f, .22f, .18f, 3.99f, 4.08f, .05f, Rubber, .4f + PI * .5f, x);
             }
 
-            // Rounded end cap follows the tip instead of adding length to the sweep.
-            Part(length - 4.8f, length + r, r, 4.8f, .15f, 2, .62f, Graphite);
-            Part(length - 4.8f, length + r - .15f, r - .15f, 3.1f, 1.65f, 4.15f, .9f, Enamel);
-            for (int i = -1; i <= 1; i++)
-            {
-                float x = length + 2.25f * i;
-                Part(x - .46f, x + .46f, 2.85f, .46f, 4.1f, 4.7f, .4f, Enamel);
-            }
+            Grip(gripX);
 
             // Only the first blade owns the shared screw.
             if (!includeHub) return Finish("Scraper extension " + length);
@@ -136,6 +134,49 @@ namespace RotateCarve
             Part(-4.3f, 4.3f, .66f, .58f, 7.08f, 7.2f, .1f, Rubber, .64f);
 
             return Finish("Double-sided scraper " + length);
+        }
+
+        void Grip(float x)
+        {
+            const int sides = 40;
+            var center = new Vector3(x, 0, 0);
+            var ivory = new Color32(255, 251, 232, 255);
+            int previous = -1;
+            // Revolve the profile from the outer skirt down into the finger cup.
+            // The enamel weight lets the recess stay darker in every selection state.
+            void Ring(float radius, float height, float tilt, float enamel, bool stripe = false)
+            {
+                int first = Count;
+                float radial = Sin(tilt * Deg2Rad), up = Cos(tilt * Deg2Rad);
+                for (int i = 0; i < sides; i++)
+                {
+                    float angle = i * Board.Tau / sides;
+                    var dir = new Vector3(Cos(angle), Sin(angle), 0);
+                    Vertex(center + dir * radius + Vector3.back * height,
+                        dir * radial + Vector3.back * up, stripe ? ivory : Rubber, new Vector2(enamel, 0));
+                    if (previous < 0) continue;
+                    int next = (i + 1) % sides;
+                    Triangle(previous + i, first + i, previous + next);
+                    Triangle(previous + next, first + i, first + next);
+                }
+                previous = first;
+            }
+
+            Ring(GripRadius, .15f, 90, .15f);
+            Ring(GripRadius, 4.65f, 90, .85f);
+            Ring(9.15f, 5.65f, 48, 1);
+            Ring(8.35f, 6.1f, 12, 1);
+            Ring(7.7f, 6.15f, 0, 1);
+            Ring(7.5f, 6.15f, 0, 0, true);
+            Ring(6.25f, 6.15f, 0, 0, true);
+            Ring(6.05f, 6.1f, -22, .9f);
+            Ring(5.55f, 5.65f, -55, .58f);
+            Ring(4.6f, 4.65f, -34, .78f);
+            Ring(2.8f, 4.05f, -12, .94f);
+            int middle = Count;
+            Vertex(center + Vector3.back * 3.8f, Vector3.back, Rubber, Vector2.right);
+            for (int i = 0; i < sides; i++)
+                Triangle(middle, previous + (i + 1) % sides, previous + i);
         }
 
         void Lip(float length, int side)

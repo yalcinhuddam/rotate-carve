@@ -194,12 +194,14 @@ public static class BoardChecks
 
     static void CheckMultiBladeTurns()
     {
-        foreach (var (level, id, count) in new[] { (5, 4, 2), (8, 4, 3), (10, 2, 4) })
+        foreach (var (level, id, count) in new[] {
+            (5, 4, 2), (8, 4, 3), (10, 2, 4), (11, 2, 2), (13, 2, 3),
+            (15, 4, 4), (21, 3, 2), (22, 4, 2) })
         {
             var stage = new Board(level - 1);
             var group = stage.Arms[id];
             Check(group.Blades == count, $"blade count {level}");
-            if (level == 10)
+            if (stage.IceIndex == id)
             {
                 for (int k = 0; k < count; k++)
                     Check(stage.Pick(group.Tip(group.BladeAngle(k))) == -1, "frozen blade");
@@ -261,22 +263,67 @@ public static class BoardChecks
         }
     }
 
+    static void CheckCampaignConstraints(int number, Board board)
+    {
+        int iceGoal = number switch
+        {
+            8 => 1,
+            10 or 13 or 22 => 2,
+            9 or 12 or 20 => 3,
+            15 or 23 => 4,
+            _ => 0
+        };
+        Check(board.IceRemaining == iceGoal && board.Frozen == (iceGoal > 0), $"initial ice {number}");
+        // Two irreversible turns can pinch a third arm. Keep their sweep areas
+        // separate and avoid sharing a neighbour in the introductory arrow levels.
+        if (number >= 16 && number <= 25 && number != 21)
+        {
+            int[] arrows = { 2, 1, 2, 2, 2, 0, 1, 1, 2, 3 };
+            Check(Array.FindAll(board.Arms, a => a.TurnSign != 0).Length == arrows[number - 16], $"arrows {number}");
+            foreach (var a in board.Arms)
+            {
+                int nearby = 0;
+                foreach (var other in board.Arms)
+                    if (other.TurnSign != 0 && Vector2.Distance(a.Origin, other.Origin) <
+                        a.Radius + other.Radius + Board.Rail * 2) nearby++;
+                Check(nearby <= 1, $"opposing stops {number}");
+            }
+        }
+        if (number < 26 || number > 30) return;
+        var copy = new Board(number - 1);
+        var link = copy.Chain;
+        int far = Array.IndexOf(copy.Arms, link.B);
+        float angle = link.B.Angle;
+        // Pull the distant anchor away. Reversing should immediately restore slack.
+        float sign = number == 28 || number == 30 ? 1 : -1;
+        copy.Move(far, sign * Board.Tau, 0);
+        Check(copy.Hit == -1 && copy.Taut == link && copy.Chained, $"tension {number}");
+        copy.Move(far, angle - link.B.Angle, 1);
+        Check(Vector2.Distance(link.Start, link.End) < link.Length && copy.Chained, $"slack {number}");
+        Check(board.Chain.Attached && board.Progress == 0, $"fresh chain {number}");
+    }
+
     public static void CheckCampaign()
     {
         CheckMultiBladeTurns();
         Board b = null;
-        int[] counts = { 2, 3, 4, 7, 7, 9, 7, 9, 12, 6, 6, 9, 7, 14, 9 };
-        int[] openers = { 2, 3, 2, 2, 2, 1, 0, 1, 2, 0, 1, 1, 2, 1, 0 };
+        int[] counts = { 2, 3, 4, 7, 7, 9, 7, 9, 12, 6, 6, 9, 7, 14, 9,
+                              2, 5, 8, 4, 9, 4, 7, 9, 8, 11, 2, 5, 8, 5, 10 };
+        int[] openers = { 2, 3, 2, 2, 2, 1, 0, 1, 2, 0, 1, 1, 2, 1, 0,
+                              2, 2, 1, 1, 0, 3, 2, 0, 1, 1, 1, 2, 1, 1, 0 };
         Check(Campaign.Count == counts.Length, "campaign length");
         void StartLevel(int number)
         {
             b = new Board(number - 1);
             Check(b.Level == number - 1 && !b.IsPrototype && b.Progress == 0, $"fresh campaign {number}");
-            Check(b.Frozen == (number is 8 or 9 or 10 or 12 or 13 or 15), $"ice {number}");
             Check(b.Arms.Length == counts[number - 1], $"arm count {number}");
             int guide = Campaign.GuideArm(b.Level);
             Check(b.CanMove(b.Selected), $"initial selection {number}");
             if (guide >= 0) Check(b.Selected == guide, $"guided arm {number}");
+            Check(b.Chained == (number >= 26 && number <= 30), $"chain {number}");
+            if (b.Chained)
+                Check(Vector2.Distance(b.Chain.Start, b.Chain.End) < b.Chain.Length, $"initial slack {number}");
+            CheckCampaignConstraints(number, b);
             int free = 0;
             for (int i = 0; i < b.Arms.Length; i++)
             {
@@ -309,9 +356,14 @@ public static class BoardChecks
                     {
                         var copy = new Board(number - 1);
                         copy.Move(i, sign * Board.Tau, 0);
+                        if (b.Ratchet(i) == -sign)
+                        {
+                            Check(copy.Hit == -4 && copy.Arms[i].Extent == 0, $"wrong direction {number}/{i}");
+                            continue;
+                        }
                         Check(copy.Arms[i].Extent > .001f, $"overlap {number}/{i}");
                         if (number <= 2 || i == guide) Check(copy.Arms[i].Done, $"tutorial free turn {number}/{i}");
-                        if (sign > 0 && copy.Arms[i].Done) free++;
+                        if (sign == (b.Ratchet(i) == -1 ? -1 : 1) && copy.Arms[i].Done) free++;
                     }
                 }
             }
@@ -321,6 +373,7 @@ public static class BoardChecks
         }
         void Park(int arm, int degrees)
         {
+            int remaining = b.IceRemaining;
             var a = b.Arms[arm - 1];
             float target = a.Angle + degrees * Mathf.Deg2Rad;
             Check(b.Pick(a.Tip(a.Angle)) == arm - 1, $"park grip {b.Level+1}/{arm}");
@@ -329,6 +382,7 @@ public static class BoardChecks
             for (int j = 5; j <= Math.Abs(degrees); j += 5)
                 b.Move(arm - 1, gesture.Advance(a.Tip(start + j * Math.Sign(degrees) * Mathf.Deg2Rad)), 0);
             Check(Mathf.Abs(a.Angle - target) < .001f, $"park {b.Level+1}/{arm} hit {b.Hit}");
+            Check(remaining == b.IceRemaining, $"partial turn changed ice {b.Level+1}");
         }
         void FinishOne(int n)
         {
@@ -337,9 +391,28 @@ public static class BoardChecks
             Check(b.Pick(a.Tip(a.Angle)) == id, $"pick {b.Level+1}/{n}");
             var gesture = new ScraperDrag(a, a.Tip(a.Angle));
             float start = a.Angle;
+            bool keepChain = b.Chained && a != b.Chain.A && a != b.Chain.B;
+            int remaining = Math.Max(0, b.IceRemaining - 1);
+            float brokenAt = b.IceBrokenAt;
             for (int j = 1; j <= 73 && !a.Done; j++)
                 b.Move(id, gesture.Advance(a.Tip(start + j * Math.Sign(n) * 5 * Mathf.Deg2Rad)), j);
-            Check(a.Done && !b.Frozen, $"finish {b.Level+1}/{n} hit {b.Hit}, extent {a.Extent * Mathf.Rad2Deg}");
+            Check(b.IceRemaining == remaining && b.Frozen == (remaining > 0), $"ice counter {b.Level+1}/{n}");
+            if (b.IceIndex >= 0)
+            {
+                Check(float.IsPositiveInfinity(b.IceBrokenAt) == b.Frozen, $"ice timing {b.Level+1}/{n}");
+                if (b.Frozen)
+                {
+                    var ice = b.Arms[b.IceIndex];
+                    b.Move(b.IceIndex, Board.Tau, 0);
+                    Check(!b.CanMove(b.IceIndex) && ice.Extent == 0 && b.Pick(ice.Tip(ice.Angle)) == -1,
+                        $"still frozen {b.Level+1}");
+                }
+                else if (float.IsPositiveInfinity(brokenAt))
+                    Check(b.CanMove(b.IceIndex) && b.Selected == b.IceIndex, $"ice unlocked {b.Level+1}");
+                else Check(brokenAt == b.IceBrokenAt, $"ice broke twice {b.Level+1}");
+            }
+            Check(a.Done, $"finish {b.Level+1}/{n} hit {b.Hit}, extent {a.Extent * Mathf.Rad2Deg}");
+            Check(b.Chained == keepChain, $"chain release {b.Level+1}/{n}");
         }
         void Sweep(params int[] order)
         {
@@ -348,7 +421,7 @@ public static class BoardChecks
         void Finish(params int[] order)
         {
             Sweep(order);
-            Check(b.Won && Mathf.Approximately(b.Progress, 1), $"win {b.Level + 1}");
+            Check(b.Won && !b.Chained && Mathf.Approximately(b.Progress, 1), $"win {b.Level + 1}");
         }
         // One-based arm IDs. Use negative numbers for counterclockwise turns.
         StartLevel(1); Finish(1, 2);
@@ -364,13 +437,36 @@ public static class BoardChecks
         StartLevel(9); Sweep(2, 4, 5, 7); Park(3, 35); Sweep(1, 3); Park(8, 35);
         Sweep(6, 8); Park(11, 45); Sweep(9, 11); Park(12, -60); Finish(10, 12);
         StartLevel(10); Park(4, -65); Park(5, -90); Sweep(6, 4); Park(3, 45); Sweep(1, 5); Park(3, -45); Finish(2, 3);
-        StartLevel(11); Sweep(1, 2); Park(4, -45); Sweep(3); Park(5, -90); Finish(6, 4, 5);
-        StartLevel(12); Sweep(7, 5); Park(4, 45); Sweep(2, 4); Park(3, 45); Sweep(1, 3); Park(9, 60); Finish(6, 8, 9);
-        StartLevel(13); Sweep(4, 5, 7, 6); Park(3, 55); Finish(2, 1, 3);
-        StartLevel(14); Sweep(8); Park(4, 45); Sweep(1, 2, 4); Park(5, 45); Sweep(3, 5);
-        Park(7, 45); Sweep(6, 7); Park(12, 45); Sweep(9, 12); Park(11, -60); Sweep(10, 11);
-        Park(14, -45); Finish(13, 14);
-        StartLevel(15); Park(4, -45); Sweep(3, 4); Park(2, 45); Sweep(1, 2); Park(6, -45); Finish(5, 7, 9, 8, 6);
+        StartLevel(11); Sweep(1); Park(3, -40); Sweep(2, 3); Park(5, -50); Finish(4, 6, 5);
+        StartLevel(12); Sweep(3); Park(2, -40); Sweep(1, 2, 5, 4); Park(8, 40); Sweep(6, 8);
+        Park(9, -40); Finish(7, 9);
+        StartLevel(13); Sweep(2, 6, 7, 5); Park(3, -40); Finish(1, 3, 4);
+        StartLevel(14); Sweep(14); Park(4, -40); Sweep(1); Park(3, -40); Sweep(2, 3); Park(5, 45);
+        Sweep(4, 6, 9, 7); Park(8, 40); Sweep(5); Park(11, 45); Sweep(10, 8, 11); Park(13, -40); Finish(12, 13);
+        StartLevel(15); Park(3, -40); Sweep(1); Park(4, 40); Sweep(2); Park(6, 60); Park(9, -55);
+        Sweep(8); Park(7, -65); Finish(9, 5, 6, 7, 3, 4);
+        StartLevel(16); Finish(1, -2);
+        StartLevel(17); Sweep(4, 5); Park(1, -70); Finish(2, -3, 1);
+        StartLevel(18); Sweep(3, 4); Park(2, -60); Sweep(1, 2); Park(8, 40); Sweep(6, 8);
+        Park(5, -40); Finish(-7, 5);
+        StartLevel(19); Sweep(1, 2); Park(3, 65); Finish(-4, 3);
+        StartLevel(20); Park(2, 45); Sweep(1); Park(8, -40); Sweep(6, -8, 5, 3, 4, 2); Park(9, -40);
+        Finish(7, 9);
+        StartLevel(21); Finish(2, 3, 1, 4);
+        StartLevel(22); Sweep(-1, 6, 2, 4); Park(5, 40); Finish(3, 5, 7);
+        StartLevel(23); Park(3, 50); Sweep(1); Park(6, 55); Sweep(8); Park(4, -40); Sweep(2, 4, 5, 6, 3);
+        Park(9, -40); Finish(7, 9);
+        StartLevel(24); Sweep(1, 2); Park(4, -40); Sweep(3, -4); Park(8, 40); Sweep(6, 8);
+        Park(7, 40); Finish(5, 7);
+        StartLevel(25); Sweep(9); Park(3, -40); Sweep(1, 2, 4, 3); Park(7, -40); Sweep(5, 7);
+        Park(8, -40); Sweep(-6, 8); Park(11, 40); Finish(10, 11);
+        StartLevel(26); Finish(1, 2);
+        StartLevel(27); Sweep(4, 5); Park(2, 25); Sweep(1); Park(3, 40); Finish(2, 3);
+        StartLevel(28); Sweep(1); Park(4, -20); Sweep(3, 2, 4); Park(5, -40); Sweep(6, 5);
+        Park(8, -40); Finish(7, 8);
+        StartLevel(29); Sweep(1); Park(3, 20); Sweep(2, 3); Park(5, -50); Finish(4, 5);
+        StartLevel(30); Park(4, 65); Sweep(2); Park(3, -60); Sweep(1, 3); Park(6, -20); Sweep(5, 6, 4);
+        Park(8, 50); Finish(7, 9, 10, 8);
     }
 
     [MenuItem("Rotate Carve/Check puzzles")]

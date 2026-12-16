@@ -35,7 +35,7 @@ namespace RotateCarve
                 }
             }
             Color32 shadow = new(16, 55, 58, 205), light = new(255, 248, 209, 255);
-            float reach = arm.Radius;
+            float reach = arm.Radius - WiperMesh.GripInset;
             Vector2 Point(float angle) => arm.Origin + Board.Direction(angle) * reach;
             var grip = Point(arm.Angle);
             void Ring(float radius, float width, Color32 tint)
@@ -51,10 +51,10 @@ namespace RotateCarve
                     vh.AddTriangle(k, k - 1, k + 1);
                 }
             }
-            float radius = 12 + 2 * Sin(t * Board.Tau);
+            float radius = WiperMesh.GripRadius + 5 + 1.5f * Sin(t * Board.Tau);
             Ring(radius, 2.3f, shadow);
             Ring(radius, 1.25f, light);
-            float a = arm.Angle + 21 / reach;
+            float a = arm.Angle + 24 / reach;
             for (int j = 0; j < 9; j++)
             {
                 float r = 1.7f + 1.5f * Clamp01(1 - Abs(j - t * 11) * .6f);

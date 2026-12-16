@@ -3,6 +3,7 @@ Shader "RotateCarve/Wiper"
     Properties {
         _Enamel ("Enamel", Color) = (0.04, 0.8, 0.78, 1)
         _Hub ("Pivot radius", Float) = 8.5
+        _GripRadius ("Grip radius", Float) = 9.5
         _Opacity ("Opacity", Range(0,1)) = 1
     }
     SubShader {
@@ -12,7 +13,7 @@ Shader "RotateCarve/Wiper"
 
             half3 _Enamel;
             half _Opacity;
-            float _Hub;
+            float _Hub, _GripRadius;
             struct Input {
                 float4 vertex : POSITION;
                 float3 normal : NORMAL;
@@ -45,7 +46,9 @@ Shader "RotateCarve/Wiper"
             float distanceToArm(float2 p, float2 dims)
             {
                 float2 nearest = float2(clamp(p.x, 0, dims.x), 0);
-                return min(length(p) - _Hub, length(p - nearest) - dims.y);
+                float2 grip = float2(dims.x + dims.y - _GripRadius, 0);
+                float ends = min(length(p) - _Hub, length(p - grip) - _GripRadius);
+                return min(ends, length(p - nearest) - dims.y);
             }
             half4 frag(Varyings i) : SV_Target
             {
