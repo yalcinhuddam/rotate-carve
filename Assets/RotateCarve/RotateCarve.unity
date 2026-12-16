@@ -151,17 +151,13 @@ MonoBehaviour:
   paint: {fileID: 2800000, guid: 939c447a74aa94c1bb6efeb90e15c354, type: 3}
   frame: {fileID: 2800000, guid: 6c9dcb32e8256498d8b9c59296f6d6be, type: 3}
   logo: {fileID: 2800000, guid: 6b97727113a3045d7a46dcbfb2016e99, type: 3}
-  wipers: {fileID: 2800000, guid: dc9507968f6684c1ebb30c2aa0ac80b2, type: 3}
   paintings:
   - {fileID: 2800000, guid: 74730eb229af44d0cad6aef3fe85648c, type: 3}
   - {fileID: 2800000, guid: 6b97cd3df3c5841108849acd9e89cee6, type: 3}
   - {fileID: 2800000, guid: 0426a8aa7c32a40859e2a6b892038cec, type: 3}
-  chains:
-  - {fileID: 2800000, guid: b3b65e50aeb9c4940aad35fe36b42d55, type: 3}
-  - {fileID: 2800000, guid: 0bfefa8a7770c40c08040c81360e918d, type: 3}
-  - {fileID: 2800000, guid: 7e70f9697adce447db66e6267c90a613, type: 3}
-  - {fileID: 2800000, guid: 4b1043ad1ce464a5ca50febaef13d37a, type: 3}
   restoration: {fileID: 4800000, guid: 99c99508aa7884e1e9a49ff2d2c409fd, type: 3}
+  wiperShader: {fileID: 4800000, guid: 476e4b24cc86466fb397ba4ebc3b5c41, type: 3}
+  curlShader: {fileID: 4800000, guid: 33d30d4fdf7b4433a651a6969a3926fd, type: 3}
 --- !u!4 &376089839
 Transform:
   m_ObjectHideFlags: 0

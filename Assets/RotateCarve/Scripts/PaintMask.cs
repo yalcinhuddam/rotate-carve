@@ -26,6 +26,12 @@ namespace RotateCarve
         }
         public void Dispose() => UnityEngine.Object.Destroy(Texture);
 
+        public bool IsCleared(Vector2 p)
+        {
+            int x = FloorToInt(p.x * Size / 320), y = FloorToInt(p.y * Size / 320);
+            return x < 0 || y < 0 || x >= Size || y >= Size || data[y * Size + x] != 0;
+        }
+
         void Start(Vector2 p)
         {
             first = last = p * 2.5f; top = Size; bottom = -1;

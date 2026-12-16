@@ -3,6 +3,7 @@ using UnityEngine.UI;
 
 namespace RotateCarve
 {
+    [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Pill : MaskableGraphic
     {
         public float Radius;

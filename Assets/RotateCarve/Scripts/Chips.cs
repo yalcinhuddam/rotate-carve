@@ -5,6 +5,7 @@ using static UnityEngine.Mathf;
 namespace RotateCarve
 {
     // All debris uses one UI mesh. The grid suppresses sparks on an already clean overlap.
+    [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Chips : MaskableGraphic
     {
         struct Flake { public Vector2 pos, velocity; public float scale, angle, life, spin, tilt; }

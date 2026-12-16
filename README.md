@@ -8,14 +8,25 @@ Unity 6000.4.0f1 ile yapılmış üç bölümlü kazıma bulmacası. Oyun C# ve 
 2. Unity Hub üzerinden bu klasörü açın. Başlangıç sahnesi [RotateCarve.unity](Assets/RotateCarve/RotateCarve.unity).
 3. Game görünümünde dikey bir en boy oranı seçip Play'e basın. Arayüz ve oyun alanı sahne çalıştığında oluşturulur.
 
-Fareyle veya parmakla sileceği sabit vida çevresinde döndürün. Boşluk tuşu bir sonraki sileceği seçer, sağ ve sol oklar hareket ettirir. Aynı bölgeden tekrar geçmek dereceyi artırmaz. İlk tamamlanan tur, varsa zinciri kaldırır. İpucu, önce başka bir sileceği oynatmanız gerekiyorsa yönü ve açıyı gösterir.
+Fareyle veya parmakla kazıyıcıyı sabit vida çevresinde döndürün. Boşluk tuşu bir sonraki kazıyıcıyı seçer, sağ ve sol oklar hareket ettirir. Aynı bölgeden tekrar geçmek dereceyi artırmaz. İpucu, önce başka bir kazıyıcıyı oynatmanız gerekiyorsa yönü ve açıyı gösterir.
+
+İkinci ve üçüncü tabloda zincirin bir ucu üst kazıyıcının vidasına, diğer ucu alt kazıyıcının ucuna yakın takılıdır. Zincir gerildiğinde bağlantıları uzaklaştıran hareket durur. Alt kazıyıcıyı çevirerek üsttekine tam tur için yer açın. Bağlı kazıyıcılardan biri turunu tamamlayınca halkalar kopup düşer. Diğer kazıyıcıların turu zinciri etkilemez.
+
+## 3D modelleri ayarlama
+
+- Play sırasında **Rotate Carve → 3D Wipers → Wiper 1 Pivot → Wiper 1** altındaki Transform değerlerini değiştirin. Zincir için **Chain Pivot → Chain** nesnesini seçin. Oyun, dönüşü ve tamamlanma animasyonunu üstteki Pivot nesnesinde yönetir.
+- Kalıcı ayarlar için Play modundan çıkın. **Rotate Carve** nesnesindeki **Rotate Carve Game → 3D Model Scale** bölümünde **Wiper Scale** ve **Chain Scale** değerlerini düzenleyip sahneyi kaydedin. Bu değerler bütün bölümlere uygulanır. Kazıyıcıda X uzunluğu, Y genişliği, Z yüksekliği değiştirir.
+- Ölçek yalnızca görünümü etkiler. Kazıma yarıçapı ve çarpışma sınırları `Board.cs` içindeki ölçüleri kullanır.
 
 ## Proje düzeni
 
 - [Board.cs](Assets/RotateCarve/Scripts/Board.cs) bölüm verilerini, çarpışmaları, ilerlemeyi ve ipuçlarını yönetir. Ölçüler 320 × 320 alanda tanımlıdır.
-- [RotateCarveGame.cs](Assets/RotateCarve/Scripts/RotateCarveGame.cs) arayüzü, girişleri ve geçişleri bağlar. Silecek atlasındaki satırlar bölüm ve silecek sırasını, üç sütun normal, seçili ve çarpışma görsellerini izler.
+- [RotateCarveGame.cs](Assets/RotateCarve/Scripts/RotateCarveGame.cs) arayüzü, girişleri ve geçişleri bağlar.
+- [WiperMesh.cs](Assets/RotateCarve/Scripts/WiperMesh.cs) çift taraflı metal kazıyıcıları bölümdeki yarıçaplara göre üretir. İki uzun kenar da boyaya doğru eğimlidir. [ChainMesh.cs](Assets/RotateCarve/Scripts/ChainMesh.cs) hareketli bağlantılar arasında metal halkaların salınımını ve kopuşunu çizer. Zincirin uzunluk sınırını `Board.Tether` hesaplar.
+- [PaintCurls.cs](Assets/RotateCarve/Scripts/PaintCurls.cs) yeni kazınan boyayı hareket yönündeki kenarda kıvırır. Kıvrımlar büyüdükçe sırayla kopup dönerek aşağı düşer. Hareket durduğunda veya yön değiştiğinde kalan parçalar da düşer. [PaintCurl.shader](Assets/RotateCarve/PaintCurl.shader) kıvrımlara tahtanın boya dokusunu uygular. Aynı yerden geri geçmek yeni kıvrım oluşturmaz.
+- [WiperView.cs](Assets/RotateCarve/Scripts/WiperView.cs) 3D modelleri boya ve çerçeve arasına çizer. [Wiper.shader](Assets/RotateCarve/Wiper.shader) yüzeyleri ve temas gölgesini işler. Play modunda modelleri **Rotate Carve → 3D Wipers** altında inceleyebilirsiniz.
 - [PaintMask.cs](Assets/RotateCarve/Scripts/PaintMask.cs) ve [Paint.shader](Assets/RotateCarve/Paint.shader) kazınan boyayı ve kırık kenarları işler. [Chips.cs](Assets/RotateCarve/Scripts/Chips.cs) döküntüleri, [CarveSound.cs](Assets/RotateCarve/Scripts/CarveSound.cs) sesleri üretir.
-- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş ve üç çözüm yolunu kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
+- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş, zincir gerilimi, kopma ve üç çözüm yolunu kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
 
 ## Tablolar
 

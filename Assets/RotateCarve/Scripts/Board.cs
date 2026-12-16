@@ -8,7 +8,7 @@ namespace RotateCarve
     // Geometry stays in the prototype's 320 by 320 space, positive Y down.
     public sealed class Board
     {
-        public const float Tau = 2 * PI, Hub = 8.5f, Rail = 5.5f;
+        public const float Tau = 2 * PI, Hub = 8.5f, Rail = 5.5f, ChainRadius = 4;
         public sealed class Arm
         {
             public readonly Vector2 Origin;
@@ -29,9 +29,35 @@ namespace RotateCarve
         public static Vector2 Direction(float a) => new Vector2(Cos(a), Sin(a));
         public readonly int Level;
         public readonly Arm[] Arms;
-        public readonly Vector2[] Links;
-        readonly int linkA, linkB;
-        public bool Chained => Links != null && Cleared == 0;
+        // The short attachment turns with the first arm, the long one with the second.
+        // Gameplay uses the straight-line limit, independent of the visual simulation.
+        public sealed class Tether
+        {
+            public readonly Arm A, B;
+            public readonly float Length;
+            public float ReleasedAt { get; private set; } = float.PositiveInfinity;
+            public Vector2 Start => Anchor(A, A.Angle);
+            public Vector2 End => Anchor(B, B.Angle);
+            public Tether(Arm a, Arm b, float length) { A = a; B = b; Length = length; }
+            Vector2 Anchor(Arm arm, float angle)
+                => arm.Origin + Direction(angle) * (arm == A ? 14 : arm.Radius - 13);
+
+            public bool Limits(Arm arm, float angle)
+            {
+                if (arm != A && arm != B) return false;
+                Vector2 point = Anchor(arm, angle);
+                return (point - (arm == A ? End : Start)).sqrMagnitude > Length * Length;
+            }
+
+            public bool Release(Arm arm, float now)
+            {
+                if (arm != A && arm != B) return false;
+                ReleasedAt = now;
+                return true;
+            }
+        }
+        public readonly Tether Chain;
+        public bool Chained => Chain != null && float.IsPositiveInfinity(Chain.ReleasedAt);
         public bool Won => Cleared == Arms.Length;
         public int Cleared { get; private set; }
         public int Selected, Meter;
@@ -49,31 +75,24 @@ namespace RotateCarve
         public Board(int level)
         {
             Level = level;
-            Vector2 control;
             switch (level)
             {
                 case 0:
                     Arms = new Arm[] { new(85, 94, 77, 118), new(235, 91, 76, 175), new(89, 232, 79, 176), new(228, 230, 82, 210) };
-                    Message = "Sileceği ucundan tutup vida etrafında döndür. Tam turda kaybolur.";
+                    Message = "Kazıyıcıyı ucundan tutup vida etrafında döndür. Tam turda kaybolur.";
                     return;
                 case 1:
-                    Arms = new Arm[] { new(100, 135, 83, 160), new(83, 235, 71, 148), new(222, 88, 78, 39), new(215, 229, 81, 148) };
-                    linkA = 0; linkB = 1; control = new(196, 178);
-                    Message = "Zincirsiz bir silecekle tam tur at. Zincir çözülünce diğerlerine geç.";
+                    Arms = new Arm[] { new(100, 135, 83, 160), new(83, 235, 71, 226), new(222, 88, 78, 39), new(215, 229, 81, 148) };
+                    Chain = new Tether(Arms[0], Arms[1], 126);
+                    Message = "Zinciri gevşet. Bağlı kazıyıcılardan biri tam tur atınca zincir kopar.";
                     break;
                 case 2:
                     Arms = new Arm[] { new(77,81,68,140), new(164,65,56,114), new(246,94,65,199),
-                        new(78,220,69,139), new(171,248,64,159), new(243,198,67,112) };
-                    linkA = 2; linkB = 5; control = new(177, 144);
-                    Message = "Yol açmak için bir sileceği biraz döndür. İlk tam tur zinciri çözer.";
+                        new(78,220,69,139), new(171,248,64,159), new(243,198,67,236) };
+                    Chain = new Tether(Arms[2], Arms[5], 108);
+                    Message = "Sağdaki zinciri gevşetip bağlı kazıyıcılardan biriyle tam tur at.";
                     break;
                 default: throw new ArgumentOutOfRangeException(nameof(level));
-            }
-            Links = new Vector2[25];
-            for (int j = 0; j < Links.Length; j++)
-            {
-                float f = j / 24f, h = 1 - f;
-                Links[j] = Arms[linkA].Origin * (h * h) + control * (2 * f * h) + Arms[linkB].Origin * (f * f);
             }
         }
 
@@ -124,11 +143,7 @@ namespace RotateCarve
                    Touch(u, Nearest(u, o, p), Hub, Rail, out point) ||
                    Touch(o, Nearest(o, u, q), Hub, Rail, out point)) return i;
             }
-            if (Chained) foreach (Vector2 z in Links)
-                {
-                    if ((id == linkA || id == linkB) && (z - o).sqrMagnitude < (Hub + 4) * (Hub + 4)) continue;
-                    if (Touch(z, Nearest(z, o, p), 4, Rail, out point)) return -1;
-                }
+            if (Chained && Chain.Limits(t, angle)) return -1;
             return -3;
         }
 
@@ -154,6 +169,7 @@ namespace RotateCarve
                         if (Blocked(id, mid, out _) == -3) lo = mid; else hi = mid;
                     }
                     t.Angle = lo;
+                    if (obstacle == -1) point = t == Chain.A ? Chain.Start : Chain.End;
                     break;
                 }
                 t.Angle = a;
@@ -173,13 +189,13 @@ namespace RotateCarve
             if (fresh) Carved?.Invoke(t, edge, t.Angle);
             if (t.Extent >= Tau - .00001f)
             {
-                bool freed = Chained;
+                bool freed = Chained && Chain.Release(t, now);
                 t.Done = true; t.Removed = now; Cleared++; Hit = -3;
                 if (Won) CompletedAt = now;
                 else
                 {
                     Selected = Array.FindIndex(Arms, a => !a.Done);
-                    Message = freed ? "Tam tur! Zincir çözüldü." : "Tam tur! Sıradaki sileceği seç.";
+                    Message = freed ? "Tam tur! Zincir koptu." : "Tam tur! Sıradaki kazıyıcıyı seç.";
                 }
                 Finished?.Invoke(Won);
             }
@@ -195,8 +211,8 @@ namespace RotateCarve
                     Impact?.Invoke(id, obstacle, delta); lastThud = now;
                 }
                 Hit = obstacle; Owner = id; Contact = point; HitAt = now;
-                Message = Hit == -1 ? "Zincir kapalı. Zincirsiz bir sileceği tam tur döndür." :
-                    Hit == -2 ? "Çerçeveye dayandın." : "Temas! Diğer sileceği geri çekip geçidi aç.";
+                Message = Hit == -1 ? "Zincir gerildi. Diğer bağlı kazıyıcıyı yaklaştır." :
+                    Hit == -2 ? "Çerçeveye dayandın." : "Temas! Diğer kazıyıcıyı geri çekip geçidi aç.";
             }
             else
             {
@@ -226,7 +242,7 @@ namespace RotateCarve
                 foreach (float d in new[] { a, b }) if (Clear(i, d))
                     {
                         Selected = Meter = i;
-                        Message = "Işıklı sileceği " + (d > 0 ? "saat yönünde" : "saat yönünün tersine") + " döndür.";
+                        Message = "Işıklı kazıyıcıyı " + (d > 0 ? "saat yönünde" : "saat yönünün tersine") + " döndür.";
                         return;
                     }
             }
@@ -243,13 +259,13 @@ namespace RotateCarve
                             var other = Arms[m];
                             if (m == i || !(Clear(m, other.Low + Tau - other.Angle) || Clear(m, other.High - Tau - other.Angle))) continue;
                             t.Angle = start; Selected = Meter = i;
-                            Message = "Işıklı sileceği " + (sign > 0 ? "saat yönünde" : "ters yönde") + " " + (j * 5) + "° çevir. Sonra yeniden ipucu al.";
+                            Message = "Işıklı kazıyıcıyı " + (sign > 0 ? "saat yönünde" : "ters yönde") + " " + (j * 5) + "° çevir. Sonra yeniden ipucu al.";
                             return;
                         }
                     }
                     t.Angle = start;
                 }
-            Message = "Bir sileceği geri çekip diğerine yol aç.";
+            Message = "Bir kazıyıcıyı geri çekip diğerine yol aç.";
         }
     }
 }

@@ -7,16 +7,21 @@ namespace RotateCarve
 {
     public sealed class RotateCarveGame : MonoBehaviour
     {
-        public Texture2D paint, frame, logo, wipers;
-        public Texture2D[] paintings, chains;
-        public Shader restoration;
+        public Texture2D paint, frame, logo;
+        public Texture2D[] paintings;
+        public Shader restoration, wiperShader, curlShader;
+        [Header("3D Model Scale")]
+        [Tooltip("Görsel ölçek. X uzunluk, Y genişlik, Z yükseklik. Kazıma ve çarpışma ölçülerini değiştirmez.")]
+        [SerializeField] Vector3 wiperScale = Vector3.one;
+        [Tooltip("Zincirin iki bağlantı noktasının ortasına göre görsel ölçeği. Çarpışma eğrisini değiştirmez.")]
+        [SerializeField] Vector3 chainScale = Vector3.one;
         public Board Puzzle { get; private set; }
         public CarveSound Sound { get; private set; }
         static readonly string[] Titles = { "Yıldızlı Gece", "İnci Küpeli Kız", "Öpücük" };
         static readonly string[] Credits = { "Vincent van Gogh · 1889", "Johannes Vermeer · yaklaşık 1665", "Gustav Klimt · 1907–1908" };
         static readonly Vector2[] Focus = { new(.79f, .5f), new(.5f, .2f), new(.5f, .5f) };
         const float ArtY = 125;
-        readonly RawImage[] arms = new RawImage[6];
+        WiperView wipers;
         readonly Pill[] levels = new Pill[3];
         RectTransform root;
         Canvas canvas;
@@ -24,7 +29,6 @@ namespace RotateCarve
         Material layer;
         PaintMask mask;
         Chips chips;
-        RawImage links;
         Text title, total, message, degrees;
         Pill bar, meter, next, volume;
         Texture2D gradient;
@@ -117,12 +121,8 @@ namespace RotateCarve
             mask = new PaintMask(); layer = new Material(restoration);
             layer.SetTexture("_CutTex", mask.Texture);
             Image("Paint", paint, 32, ArtY, 320, 320).material = layer;
-            links = Image("Chain", null, 0, ArtY - 32, 384, 384);
-            for (int i = 0; i < arms.Length; i++)
-            {
-                var arm = arms[i] = Image("Wiper " + i, wipers, 0, 0, 108, 30);
-                arm.rectTransform.pivot = new Vector2(14 / 108f, .5f);
-            }
+            wipers = new WiperView(transform, wiperShader, curlShader, paint, mask);
+            Image("Wipers", wipers.Texture, 32, ArtY, 320, 320);
             Image("Frame", frame, 0, ArtY - 32, 384, 384);
             chips = Box(root, "Chips", 32, ArtY, 320, 320).gameObject.AddComponent<Chips>(); chips.raycastTarget = false;
             meter = Shape("Meter", 21, 480, 62, 39, 13, "0c3a3f", "77a49a");
@@ -152,7 +152,10 @@ namespace RotateCarve
             Puzzle = new Board(level);
             Puzzle.Carved += (arm, a, b) =>
             {
-                dirty = true; Sound.Scratch(chips.Sweep(arm, a, b) * .68f);
+                dirty = true;
+                int fresh = chips.Sweep(arm, a, b);
+                wipers.Curls.Sweep(arm, a, b, fresh);
+                Sound.Scratch(fresh * .68f);
             };
             Puzzle.Impact += (a, b, d) => Sound.OnImpact(Puzzle, a, b, d);
             Puzzle.Finished += Sound.Complete;
@@ -190,23 +193,7 @@ namespace RotateCarve
             layer.SetVector("_Crop", new Vector4(1 / scale.x, 1 / scale.y, -offset.x / scale.x, -offset.y / scale.y));
             layer.SetFloat("_Reveal", SmoothStep(0, 1, (elapsed - .32f) / .68f));
             bool flash = b.Hit != -3 && now - b.HitAt < .43f;
-            links.enabled = b.Chained;
-            if (b.Chained) links.texture = chains[2 * (b.Level - 1) + (flash && b.Hit == -1 ? 1 : 0)];
-            for (int i = 0; i < arms.Length; i++)
-            {
-                var img = arms[i];
-                if (i >= b.Arms.Length) { img.enabled = false; continue; }
-                var t = b.Arms[i];
-                float k = t.Done ? 1 - SmoothStep(0, 1, (now - t.Removed) / .29f) : 1;
-                img.enabled = k > 0;
-                if (!img.enabled) continue;
-                int column = flash && (b.Hit == i || b.Owner == i) ? 2 : b.Selected == i ? 1 : 0;
-                img.uvRect = new Rect(column / 3f, 1 - (b.Level * 4 + i + 1) / 14f, 1 / 3f, 1 / 14f);
-                var r = img.rectTransform;
-                r.anchoredPosition = new Vector2(32 + t.Origin.x, -ArtY - t.Origin.y);
-                r.localEulerAngles = new Vector3(0, 0, -t.Angle * Rad2Deg);
-                r.localScale = Vector3.one * k; img.color = new Color(1, 1, 1, k);
-            }
+            wipers.Render(b, now, flash, wiperScale, chainScale);
         }
         Vector2 Local(Vector2 screenPoint)
         {
@@ -221,7 +208,7 @@ namespace RotateCarve
             drag = Puzzle.Selected = Puzzle.Meter = id; Puzzle.Hit = -3;
             Vector2 v = p - Puzzle.Arms[id].Origin;
             center = v.magnitude < 9; lastAngle = Atan2(v.y, v.x);
-            Puzzle.Message = "Sileceği iki yönde de döndürebilirsin."; Refresh();
+            Puzzle.Message = "Kazıyıcıyı iki yönde de döndürebilirsin."; Refresh();
         }
         public void Slide(Vector2 p)
         {
@@ -282,6 +269,6 @@ namespace RotateCarve
         }
         void LateUpdate() => Render();
         void OnApplicationFocus(bool focus) { if (!focus) drag = pointer = -1; }
-        void OnDestroy() { mask?.Dispose(); Destroy(layer); Destroy(gradient); }
+        void OnDestroy() { wipers?.Dispose(); mask?.Dispose(); Destroy(layer); Destroy(gradient); }
     }
 }
