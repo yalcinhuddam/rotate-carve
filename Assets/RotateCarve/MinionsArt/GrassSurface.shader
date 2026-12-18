@@ -2,6 +2,7 @@
 // Read the package triangle buffer on Metal as well as Direct3D.
 Shader "RotateCarve/MinionsArt/GrassSurface"
 {
+    Properties { [HideInInspector] _LushGrass("Lush grass", Float)=0 }
     SubShader
     {
         Tags { "Queue"="Geometry" "RenderType"="Opaque" }
@@ -13,6 +14,7 @@ Shader "RotateCarve/MinionsArt/GrassSurface"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "../GrassPalette.cginc"
             struct DrawVertex
             {
                 float3 positionWS; // The position in world space
@@ -43,17 +45,20 @@ Shader "RotateCarve/MinionsArt/GrassSurface"
                 Output o;
                 o.position = UnityWorldToClipPos(input.positionWS);
                 bool cut = input.uv.y >= 2;
-                // Stem UVs are 0..1 for tall, 2..3 for final stubble, 4..5 for the first cut.
-                bool firstCut = input.uv.y >= 4;
-                float t = input.uv.y - (firstCut ? 4 : cut ? 2 : 0);
-                o.cutEnd = firstCut ? t : 0;
+                // Stem UVs are 0..1 for tall, 2..3 for legacy stubble, 4..5 for shortened stems.
+                bool cutStem = input.uv.y >= 4;
+                float t = input.uv.y - (cutStem ? 4 : cut ? 2 : 0);
+                o.cutEnd = cutStem ? t : 0;
                 float3 tip = tri.diffuseColor;
-                float3 root = cut ? tip * (firstCut ? .51 : .69) : _GS_BottomTint.rgb * .10 + tip * .115;
+                float3 root = cut ? tip * (cutStem ? .51 : .69) : _GS_BottomTint.rgb * .10 + tip * .115;
+                // Both triangles in a shortened campaign leaf touch its cut end.
+                if (_LushGrass > .5 && cutStem) root += tip * RootLight(-tri.vertices[2].positionWS.z);
                 float diffuse = abs(dot(tri.normalOS, float3(-.54, .56, -.63)));
                 float light = cut ? .96 + .14 * diffuse : .72 + .36 * diffuse;
                 float edge = 1 + (cut ? .055 : .14) * (1 - 2 * input.uv.x);
                 float3 sun = cut ? tip * 1.09 : tip * 1.14 + .062;
                 o.color = lerp(root, sun, cut ? t : t * (1.29 - .29 * t)) * light * edge;
+                if (_LushGrass > .5 && !cut) o.color = TallGradient(tip, t) * light * edge;
                 return o;
             }
 

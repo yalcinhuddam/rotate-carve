@@ -12,9 +12,15 @@ Kesicinin koluna ya da bıçağına dokunun veya fareyle tıklayın. Beklerken u
 
 Birden fazla kesiciyi aynı anda çalıştırabilirsiniz. Her kesicinin yönü bağımsızdır. İlk bölümde her iki kesiciyi de dokunarak başlatırsınız. İkinci bölümden itibaren son kesici kendiliğinden çalışır ve alanındaki son çimi biçince kaybolur. İki hareketli kesici çarpışırsa ikisi de yön değiştirir. Klavyede Boşluk sonraki kesiciyi seçer, Enter veya ok tuşlarından biri dönüşü başlatır.
 
-İki kesici en fazla 1 saniye arayla alanlarını tamamlarsa **Combo x2** başlar. Kombo yazısı alanını tamamlayan kesicinin merkezinden yukarı süzülerek kaybolur. Tamamlanan her yeni kesici bu süreyi yeniler ve çarpanı bir artırır. Aynı vidaya bağlı bıçaklar tek kesici sayılır. Çarpışma puan kazandırmaz. Kombo yükseldikçe sesler tizleşir, daha fazla çim havalanır ve kamera kısa süreliğine yakınlaşır.
+İki kesici en fazla 1 saniye arayla alanlarını tamamlarsa **Combo x2** başlar. Kombo yazısı alanını tamamlayan kesicinin merkezinden yukarı süzülerek kaybolur. Tamamlanan her yeni kesici bu süreyi yeniler ve çarpanı bir artırır. Aynı vidaya bağlı bıçaklar tek kesici sayılır. Çarpışma puan kazandırmaz. Kombo yükseldikçe sesler tizleşir ve daha fazla çim havalanır.
 
 Buzlu kesiciyi açmak için üzerinde yazan sayıda grubu tamamlayın. Zincir gerilirse diğer bağlı kola dokunarak yol açın. Bağlı kollardan biri alanını tamamladığında zincir kopar. Duraklatma menüsünden **İpucu** ile sıradaki kesiciyi görebilir, yol tamamen kapanırsa **Baştan** ile bölümü sıfırlayabilirsiniz.
+
+## Kamera
+
+Kamera oyun sırasında tam tepeden bakışa göre 39° eğiktir. Dikey görüş açısı 23°’dir. İlk kesici harekete geçtiğinde kamera 0,20 saniyede %2 yakınlaşır. Eş zamanlı dönüşler ve kombo etkisi bu sınırı aşmaz. Son hareket durunca kamera 0,32 saniyede eski kadrajına döner.
+
+Bölüm sonu kesicisi yolun %30’unu geçtiğinde kamera çimlerin üzerinde yükselmeye başlar. Kesici ekranın altından çıkarken kamera 0°’ye ulaşır ve tavşanı tam tepeden gösterir. Yeni bölüm 39° ile başlar.
 
 ## 3D modelleri ayarlama
 
@@ -36,9 +42,15 @@ Buzlu kesiciyi açmak için üzerinde yazan sayıda grubu tamamlayın. Zincir ge
 
 ## Arşivdeki görseller
 
-Tüm bölümlerde `Lawn Motif` alanındaki [tavşan görseli](Assets/RotateCarve/Art/Archive/GrassMotifs/Bunny.png) çimlere renk verir. Çevredeki çim yeşil kalır. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) uzun çimlerde görselin renklerini tutamlara ortalama %25 oranında dağıtır ve yüz ayrıntılarını yumuşatır. Döner bıçakların biçtiği çimlerde renklerin katkısı %38'e çıkar. Kısa çimlerin dokusu tavşanın üzerinde de görünür.
+Tüm bölümlerde `Lawn Motif` alanındaki [tavşan görseli](Assets/RotateCarve/Art/Archive/GrassMotifs/Bunny.png) çimlere renk verir. Çevredeki çim yeşil kalır. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) uzun çimlerde görselin renklerini tutamlara ortalama %25 oranında dağıtır ve yüz ayrıntılarını yumuşatır. Kısa çimlerin dokusu tavşanın üzerinde de görünür.
 
-**İlk üç bölümde kesim denemesi** `Board.CutTrial` yalnızca 1–3. bölümlerde açıktır. Bu bölümlerde kesici kolu engel yoksa bir turu yaklaşık 1,80 saniyede tamamlar ve daha yoğun çim parçaları savurur. İlk kesimden sonra her sapın başlangıç boyunun %42’si kalır. Bölüm sonu kesicisi geçtikçe koyu zemin tonu korunur, tavşanın renk katkısı %56’ya çıkar ve sıcak tonları belirginleşir. 4–30. bölümlerde tam tur yaklaşık 1,53 saniye sürer. İlk kesim çimi yarı boya indirir ve son biçim görsel katkısını %84’e çıkarır. Prototipler deneme kapsamı dışındadır.
+**Kampanyada çim ve kesim**
+
+30 bölümün tamamında kesici kolu engel yoksa bir turu yaklaşık 1,80 saniyede tamamlar ve yoğun çim parçaları savurur. Minions Art’ın varsayılan ayarında her tutamda 8 sap bulunur. Alternatif çizim yönteminde tutam başına 6 sap vardır. Rüzgâr komşu tutamları birlikte eğer. Kesim sınırında uzun çimler kısa çimlere gölge düşürür.
+
+İlk kesimden sonra her sapın başlangıç boyunun %42’si kalır. Bölüm sonu kesicisi aynı sapları 6,5 oyun birimine indirir. İki kesimde de tavşanın renk katkısı %56’dır. Köklerin yerleri ve koyu zemin rengi sabit kalır. Saplar kısaldıkça kökler daha fazla ışık alır.
+
+Editördeki ayrı prototip tahtaları önceki çim görünümünü ve yaklaşık 1,53 saniyelik tam tur süresini korur.
 
  Prototipteki kamu malı tabloların kaynakları Wikimedia Commons'tadır.
 

@@ -1,7 +1,7 @@
 // Keep the motif anchored to the board while the grass bends and is cut.
 float4 _BoardSize;
 float4 _CutProjection;
-float _CutLine, _CutTrial;
+float _CutLine, _LushGrass;
 float4x4 _MotifProjection;
 #ifdef GRASS_COMPUTE
 Texture2D<float4> _MotifTex, _CutTex;
@@ -19,7 +19,7 @@ static const float3 LawnGreen = float3(.325, .545, .258);
 // Fraction of each original stem left by a rotating cutter.
 float FirstCutFraction()
 {
-    return lerp(.5, .42, _CutTrial);
+    return lerp(.5, .42, _LushGrass);
 }
 
 float4 _Arms[24]; // Pivot and rotor centre in board units.
@@ -131,8 +131,8 @@ float3 CutterBend(float2 p)
     return float3(bend, spring) * _Bend;
 }
 
-// Sample the same artwork on the ground and blades. Coarser mip levels
-// keep the broad colours but hide facial details until the final pass.
+// Ground and blades share one projection. Coarser mip levels keep the
+// broad colours while softening facial details in the tall grass.
 float3 Motif(float2 p, float amount, float mip, float3 artTint)
 {
     float4 clipPos = mul(_MotifProjection, float4(p.x, -p.y, 0, 1));
@@ -157,25 +157,68 @@ float3 MeadowColor(float2 p)
 
 float3 MownField(float2 p)
 {
-    float finished = step(p.y, _CutLine);
-    // The bar sharpens the motif only behind its blades. Trial levels keep
-    // the dark grass around it, even after the last pass.
-    float finalTint = lerp(.84, .56, _CutTrial);
-    // Balance the green cast on the rabbit without brightening the surrounding lawn.
-    float3 artTint = lerp(1, float3(1.22, 1, 1.055), finished * _CutTrial);
-    float3 field = Motif(p, lerp(.38, finalTint, finished), lerp(4.6, 3.85, finished), artTint);
-    return field * lerp(float3(.54, .68, .64), 1, finished * (1 - _CutTrial));
+    // Both campaign cuts use exactly the same texture sample and tint.
+    float finalPass = step(p.y, _CutLine) * (1 - _LushGrass);
+    float amount = lerp(lerp(.38, .84, finalPass), .56, _LushGrass);
+    float mip = lerp(4.6, 3.85, _LushGrass + finalPass);
+    float3 tint = lerp(1, float3(1.22, 1, 1.055), _LushGrass);
+    return Motif(p, amount, mip, tint) * lerp(float3(.54, .68, .64), 1, finalPass);
 }
 
 // Occlusion from standing grass around the cut, stronger down-light.
 float CutShade(float2 p)
 {
-    return .50 + .16 * Cleared(p - float2(3, 6)) + .12 * Cleared(p - float2(7, 14))
-        + .08 * Cleared(p - float2(11, 22)) + .07 * Cleared(p + float2(6, 0))
-        + .07 * Cleared(p + float2(0, 6));
+    float shade = 1;
+    if (_LushGrass > .5)
+    {
+        // A narrow contact shadow all around the cut and a wider penumbra
+        // on the side facing away from the light.
+        float open = Cleared(p + float2(6, 1)) + Cleared(p - float2(6, 1))
+                   + Cleared(p + float2(-1, 6)) + Cleared(p - float2(-1, 6));
+        float sun = .40 * Cleared(p - float2(4, 8)) + .32 * Cleared(p - float2(7, 16))
+                  + .18 * Cleared(p - float2(14, 23)) + .10 * Cleared(p - float2(11, 32));
+        shade = (.55 + .1125 * open) * (.46 + .54 * sun);
+    }
+    else
+    {
+        shade = .50 + .16 * Cleared(p - float2(3, 6)) + .12 * Cleared(p - float2(7, 14))
+            + .08 * Cleared(p - float2(11, 22)) + .07 * Cleared(p + float2(6, 0))
+            + .07 * Cleared(p + float2(0, 6));
+    }
+    return shade;
+}
+
+// Standing leaves catch extra side light where a cut opens up toward the sun.
+float CanopyLight(float2 p, float variation)
+{
+    float exposed = .65 * Cleared(p - float2(5, 8)) + .35 * Cleared(p - float2(9, 17));
+    return (1 + .43 * variation) * (1 + .20 * exposed);
+}
+
+float3 TallGradient(float3 tip, float t)
+{
+    float3 lower = tip * float3(.072, .16, .19);
+    float3 upper = tip * float3(1.22, 1.22, 1.12) + float3(.10, .09, .043);
+    return lerp(lower, upper, t * (1.14 - .14 * t));
+}
+
+// The same drifting gust bends nearby clumps, while individual stems
+// keep their own orientation. Coordinates are in board units.
+float2 MeadowGust(float2 p, float time)
+{
+    float wave = sin(dot(p, float2(.028, .019)) - time * 1.24 + .9 * sin(.042 * p.y));
+    float curl = sin(dot(p, float2(-.037, .06)) + time * 1.65 + wave);
+    return float2(6.2 * wave + 2.1 * curl, 3 * curl - 1.5 * wave);
 }
 
 float FinalHeight()
 {
     return 6.5;
+}
+
+// Short stems expose their roots to more sky light. Compensate for the
+// extra dark root area visible from above without changing the pigment.
+float RootLight(float height)
+{
+    return .23 * (1 - smoothstep(FinalHeight(), 20, height));
 }

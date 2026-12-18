@@ -234,8 +234,20 @@ void Main(uint id : SV_DispatchThreadID)
     // -1 is because the top part of the grass only has 1 triangle
     int numTrianglesPerBlade = (numSegmentsPerBlade - 1) * 2 + 1;
 
+    // Reuse the preset's triangle budget. At the default quality a clump
+    // becomes eight bent leaves (24 triangles) instead of five (25).
+    bool lush = _LushGrass > .5;
+    if (lush && numSegmentsPerBlade > 2)
+    {
+        uint budget = (uint)(numBladesPerVertex * numTrianglesPerBlade);
+        numSegmentsPerBlade = 2;
+        numTrianglesPerBlade = 3;
+        numBladesPerVertex = min(GRASS_BLADES, (int)(budget / 3u));
+    }
+
     float2 board = sv.positionWS.xy * float2(1, -1);
-    if (board.y <= _CutLine)
+    bool finished = board.y <= _CutLine;
+    if (finished && !lush)
     {
         CutTuft(board, numBladesPerVertex * numTrianglesPerBlade, ArmContact(board));
         return;
@@ -248,10 +260,12 @@ void Main(uint id : SV_DispatchThreadID)
     float contact = ArmContact(atKnife, rim);
     float3 patch = _MainTex.SampleLevel(sampler_MainTex, board / 238, 5).rgb;
     float variation = sv.color.r - .98 + (patch.g - .54) * 1.15;
-    sv.color = trimmed ? MownField(board) : MeadowColor(board);
-    if (trimmed)
-        sv.color *= CutShade(board);
-    sv.color *= (1 + .26 * variation) * (1 - .30 * contact);
+    // Lush grass samples the artwork at each individual root below.
+    float shadeAtRoot = (1 + .26 * variation) * (1 - .30 * contact);
+    if (trimmed) shadeAtRoot *= CutShade(board);
+    else if (lush) shadeAtRoot *= CanopyLight(board, variation);
+    sv.color = trimmed ? (lush ? 1 : MownField(board)) : MeadowColor(board);
+    sv.color *= shadeAtRoot;
     sv.positionWS = sv.positionWS.xzy * float3(1, -1, 1) / _BoardScale;
 
     // normal
@@ -268,6 +282,8 @@ void Main(uint id : SV_DispatchThreadID)
     wind1 *= _WindStrength * WindScale;
     // Vary the prevailing lean between neighbouring clumps.
     wind1.x += .16 * sin(sv.positionWS.z + .8 * sin(sv.positionWS.x)) + .09 * sin(sv.positionWS.x * .86);
+    if (lush)
+        wind1.xz += MeadowGust(board, _Time) * float2(1, -1) / _BoardScale;
     wind1 *= 1 - .76 * contact;
     float3 response = CutterBend(surface);
     float2 push = response.xy * _InteractorStrength;
@@ -275,6 +291,8 @@ void Main(uint id : SV_DispatchThreadID)
     if (trimmed) sv.color *= 1 + .19 * response.z;
     float pressure = 1 - smoothstep(0, 42, abs(surface.y - _CutLine));
     wind1.z -= pressure * .36;
+    if (lush && trimmed) wind1.xz *= 1.65;
+    if (finished) wind1 = 0;
 
     // Set grass height and width
     _GrassHeight = sv.uv.y;
@@ -299,20 +317,31 @@ void Main(uint id : SV_DispatchThreadID)
     j < numBladesPerVertex * distanceFade;
     j++)
     {
-        float bladeHeight = _GrassHeight * (.86 + .20 * frac(randomisedPos * 13 + j * .713));
+        float seed = frac(randomisedPos * 13 + j * .713);
+        float bladeHeight = _GrassHeight * (lush ? .83 + .36 * seed : .86 + .20 * seed);
         if (!trimmed) bladeHeight = lerp(bladeHeight, min(bladeHeight, limit), max(pressure, comb));
         // vertices arrays
         DrawVertex drawVertices[GRASS_NUM_VERTICES_PER_BLADE];
         // set rotation and radius of the blades
         float3x3 facingRotationMatrix = AngleAxis3x3(
-        randomisedPos * TWO_PI + j, sv.normalOS);
+        randomisedPos * TWO_PI + j * (lush ? 2.399963 : 1), sv.normalOS);
 
         float bladeRadius = j / (float) numBladesPerVertex;
-        float offset = (1 - bladeRadius) * _BladeRadius;
+        float offset = (lush ? sqrt(1 - bladeRadius) : 1 - bladeRadius) * _BladeRadius;
+        // Keep the same stems, roots, width variation and UV range on both
+        // passes. The finishing bar only lowers the cut plane.
+        float cut = FirstCutFraction();
+        if (finished) cut = min(cut, FinalHeight() / max(.001, 2 * bladeHeight * _BoardScale));
+        float3 offsetWorldPos = sv.positionWS + mul(facingRotationMatrix, float3(0, 0, offset));
+        float3 pigment = sv.color;
+        if (lush && trimmed)
+        {
+            float2 root = offsetWorldPos.xz * float2(1, -1) * _BoardScale;
+            pigment *= MownField(root);
+        }
 
         // interactivity/bending away from interactors
         float3 combinedDisp = 0;
-        float3 offsetWorldPos = sv.positionWS + mul(facingRotationMatrix, float3(0, 0, offset));
         for (int p = 0;
         p < _InteractorsLength;
         p++)
@@ -339,10 +368,11 @@ void Main(uint id : SV_DispatchThreadID)
         {
             // taper width, increase height
             float row = i / (float)max(1, numSegmentsPerBlade - 1);
-            float t = trimmed ? row * FirstCutFraction() : i / (float)numSegmentsPerBlade;
+            float t = trimmed ? row * cut : i / (float)numSegmentsPerBlade;
             float shade = trimmed ? 4 + row : t;
             float segmentHeight = bladeHeight * t;
             float segmentWidth = _GrassWidth * (1 - t * (.6 + .4 * t));
+            if (lush) segmentWidth *= .72 + .24 * frac(seed * 8.53);
             // Keep fine fibres visible at the cut even in dense overlapping tufts.
             if (trimmed) segmentWidth *= lerp(.54, .29, row);
 
@@ -366,7 +396,7 @@ void Main(uint id : SV_DispatchThreadID)
         else
         {
             // The one-segment quality setting has only one tip vertex.
-            float t = trimmed ? FirstCutFraction() : 1;
+            float t = trimmed ? cut : 1;
             float3 top = sv.positionWS + (combinedDisp + faceNormal * bladeHeight) * t + wind1 * t * t;
             int tip = numSegmentsPerBlade * 2;
             drawVertices[tip] = GrassVertex(top, 0, bladeHeight * t, offset, forward * t * t, float2(.5, trimmed ? 5 : 1), facingRotationMatrix);
@@ -382,7 +412,7 @@ void Main(uint id : SV_DispatchThreadID)
             DrawTriangle tri = (DrawTriangle)0;
             float3 a = drawVertices[k].positionWS;
             tri.normalOS = normalize(cross(drawVertices[k+1].positionWS - a, drawVertices[k+2].positionWS - a));
-            tri.diffuseColor = sv.color * (.92 + .15 * frac(randomisedPos + j * .623));
+            tri.diffuseColor = pigment * (.92 + .15 * frac(randomisedPos + j * .623));
             tri.vertices[0] = drawVertices[k];
             tri.vertices[1] = drawVertices[k + 1];
             tri.vertices[2] = drawVertices[k + 2];

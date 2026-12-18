@@ -149,7 +149,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RotateCarve.RotateCarveGame
   fieldCamera: {fileID: 1549968748}
-  cameraTilt: 34
+  cameraTilt: 39
   verticalFov: 23
   grass: {fileID: 2800000, guid: 4b2196aca27a43f7a26c3211a166bc2a, type: 3}
   lawnMotif: {fileID: 2800000, guid: 7939aaa9af794b929d79c88be16bb0a9, type: 3}

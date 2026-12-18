@@ -13,18 +13,19 @@ namespace RotateCarve
         const int TileSize = 144;
         Rect groundBounds;
         Vector3 playFocus, revealFocus;
-        float playDistance, revealDistance, playTilt;
+        float playDistance, revealDistance, playTilt, revealProgress;
         // One segment per blade, including idle arms. Matches GrassPalette.cginc.
         internal const int MaxEdges = 24;
         readonly Vector4[] arms = new Vector4[MaxEdges];
         readonly Transform root;
         readonly Camera camera;
-        readonly Mesh patch, plane, mowerMesh;
+        readonly Mesh plane, mowerMesh;
+        Mesh patch, lushPatch;
         readonly Transform mower;
         readonly Material mowerFinish;
         readonly Vector4[] mowerEdge = new Vector4[MaxEdges];
         public Rect Viewport { get; private set; }
-        public bool CutTrial { get; private set; }
+        public bool LushGrass { get; private set; }
         public float CutLine { get; private set; }
         readonly GrassComputeScript meadow;
         Vector2 meadowCorner, meadowSize;
@@ -73,7 +74,6 @@ namespace RotateCarve
             {
                 leaves = new Material(Ground) { name = "Grass stems" };
                 leaves.EnableKeyword("GRASS_STEMS");
-                patch = BuildPatch();
             }
             clippings = new Material(Ground) { name = "Flying grass" };
             clippings.EnableKeyword("GRASS_CLIPPINGS");
@@ -122,19 +122,19 @@ namespace RotateCarve
         }
 
         public void Fit(Board board, Rect play, Vector2 screen, Vector2 offset, Vector2 room,
-                        float tilt, float fov)
+                        float tilt, float fov, float peakZoom)
         {
             // Materials are reused across levels, including when returning from the menu.
-            CutTrial = board.CutTrial;
-            float trial = CutTrial ? 1f : 0f;
-            Ground.SetFloat("_CutTrial", trial);
-            clippings.SetFloat("_CutTrial", trial);
-            if (leaves) leaves.SetFloat("_CutTrial", trial);
+            LushGrass = !board.IsPrototype;
+            float lush = LushGrass ? 1f : 0f;
+            Ground.SetFloat("_LushGrass", lush);
+            clippings.SetFloat("_LushGrass", lush);
+            if (leaves) leaves.SetFloat("_LushGrass", lush);
 
             // Fit the projected turning circles, including the larger near side of
             // each circle. The support of a circle along a frustum plane is r * |n|.
             float sin = Sin(tilt * Deg2Rad), cos = Cos(tilt * Deg2Rad);
-            float focal = screen.y * .5f / Tan(fov * .5f * Deg2Rad);
+            float focal = screen.y * .5f * (1 + peakZoom) / Tan(fov * .5f * Deg2Rad);
             float slopeX = 2 * focal / room.x, slopeY = 2 * focal * cos / room.y;
             // Balance the near and far edges in projection, then centre the
             // outermost turning circles even when they lie at different depths.
@@ -214,6 +214,8 @@ namespace RotateCarve
                 BindMeadow();
                 return;
             }
+            // Reuse one tile mesh per density when switching campaign levels.
+            Mesh stems = LushGrass ? (lushPatch ??= BuildPatch(true)) : (patch ??= BuildPatch(false));
             int count = 0;
             // Include plants rooted below the screen whose tips lean into the view.
             int firstX = FloorToInt((corner.x - 36) / TileSize);
@@ -221,19 +223,30 @@ namespace RotateCarve
             for (int y = firstY; y * TileSize < corner.y + window.y + 128; y++)
                 for (int x = firstX; x * TileSize < corner.x + window.x + 36; x++)
                 {
-                    if (count == tiles.Count) tiles.Add(Surface(patch, leaves));
+                    if (count == tiles.Count) tiles.Add(Surface(stems, leaves));
                     var tile = tiles[count++];
+                    var filter = tile.GetComponent<MeshFilter>();
+                    if (filter.sharedMesh != stems) filter.sharedMesh = stems;
                     tile.gameObject.SetActive(true);
                     tile.localPosition = new Vector3(x * TileSize, -y * TileSize, 0);
                 }
             for (; count < tiles.Count; count++) tiles[count].gameObject.SetActive(false);
         }
 
-        // Ease towards the centre of the lawn as the finishing bar leaves the frame.
-        // The point cloud stays fixed, so individual tufts keep their positions.
+        // Let the last cutter fade before following the bar into an overhead view.
+        public bool FrameSweep(float sweep)
+        {
+            float reveal = SmoothStep(0, 1, InverseLerp(.30f, 1, sweep));
+            if (reveal == revealProgress) return false;
+            FrameLawn(reveal);
+            return true;
+        }
+
+        // Orbit the fixed lawn. The cut mask and motif stay anchored to the same roots.
         void FrameLawn(float reveal)
         {
-            var rotation = Quaternion.Euler(-Lerp(playTilt, 21, reveal), 0, 0);
+            revealProgress = reveal;
+            var rotation = Quaternion.Euler(-Lerp(playTilt, 0, reveal), 0, 0);
             Vector3 target = Vector3.Lerp(playFocus, revealFocus, reveal);
             float distance = Lerp(playDistance, revealDistance, reveal);
             camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * distance, rotation);
@@ -279,7 +292,8 @@ namespace RotateCarve
             shader.SetMatrix("_MotifProjection", motifProjection);
             shader.SetVector("_CutProjection", cutProjection);
             shader.SetFloat("_BoardScale", BoardScale);
-            shader.SetFloat("_CutTrial", CutTrial ? 1f : 0f);
+            shader.SetFloat("_LushGrass", LushGrass ? 1f : 0f);
+            meadow.BoardMaterial.SetFloat("_LushGrass", LushGrass ? 1f : 0f);
             shader.SetFloat("_CanopyHeight", WiperMesh.CanopyHeight);
             shader.SetFloat("_KnifeHeight", WiperMesh.KnifeHeight);
             shader.SetFloat("_RotorRadius", WiperMesh.GripRadius);
@@ -327,8 +341,6 @@ namespace RotateCarve
         public void UpdateGrass(Board board, Vector4[] edges, int edgeCount, float bend, float sweep)
         {
             int armCount = TraceArms(board);
-            if (sweep > .7f)
-                FrameLawn(SmoothStep(0, 1, (sweep - .7f) / .3f));
             MoveMower(sweep);
             if (mower.gameObject.activeSelf)
             {
@@ -376,10 +388,12 @@ namespace RotateCarve
             meadow.DrawViewport(fullyCut);
         }
 
-        static Mesh BuildPatch()
+        static Mesh BuildPatch(bool lush)
         {
-            const int cells = 25, blades = 4, segments = 3;
-            const int leaves = cells * cells * blades;
+            const int cells = 25;
+            // Six two-segment blades fit in the original four-blade budget.
+            int blades = lush ? 6 : 4, segments = lush ? 2 : 3;
+            int leaves = cells * cells * blades;
             const float step = (float)TileSize / cells;
             var vertices = new Vector3[leaves * (2 * segments + 1)];
             var data = new Vector4[vertices.Length];
@@ -402,6 +416,7 @@ namespace RotateCarve
                     var lean = outward * (3 + 10 * Rand());
                     float length = height * (.75f + .34f * Rand());
                     float width = 2.45f + Rand() * 1.65f;
+                    if (lush) width *= .84f;
                     float yaw = (Rand() - .5f) * 1.95f;
                     float twist = (Rand() - .5f) * 1.8f;
                     float variation = Rand();
@@ -451,6 +466,7 @@ namespace RotateCarve
             Object.Destroy(mowerMesh);
             Object.Destroy(mowerFinish);
             Object.Destroy(patch);
+            Object.Destroy(lushPatch);
             Object.Destroy(plane);
             Object.Destroy(Debris);
             Object.Destroy(clippings);

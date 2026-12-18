@@ -59,10 +59,10 @@ namespace RotateCarve
         public int Sweep(Board.Arm t, float from, float to)
         {
             Vector3 eye = fieldCamera.transform.position;
-            bool trial = field.CutTrial;
-            int armCapacity = trial ? 848 : 512;
-            float rotorRate = trial ? .145f : .068f;
-            float railRate = trial ? .041f : .016f;
+            bool lush = field.LushGrass;
+            int armCapacity = lush ? 848 : 512;
+            float rotorRate = lush ? .145f : .068f;
+            float railRate = lush ? .041f : .016f;
             float radius = t.CutRadius;
             float tipSpeed = Abs(to - from) * radius / Max(1, Time.unscaledDeltaTime * 60);
             int fresh = 0, n = CeilToInt(Abs(to - from) * radius);
@@ -86,10 +86,10 @@ namespace RotateCarve
                     if (room <= 0 || Random.value >= room * (rotor ? rotorRate : railRate)) continue;
                     float kick = Clamp01(tipSpeed * r / (radius * 12));
                     Vector2 speed = v * Random.Range(-60, 75) - tangent * Random.Range(25, 95) * (.7f + kick);
-                    if (trial) speed -= tangent * Random.Range(20, 53);
+                    if (lush) speed -= tangent * Random.Range(20, 53);
                     if (!rotor)
                     {
-                        float loft = trial ? Random.Range(156, 244) : Random.Range(122, 217);
+                        float loft = lush ? Random.Range(156, 244) : Random.Range(122, 217);
                         Toss(eye, p, speed, loft, offset: tangent * Board.Rail);
                         continue;
                     }
@@ -99,10 +99,10 @@ namespace RotateCarve
                     float reach = Sqrt(WiperMesh.GripRadius * WiperMesh.GripRadius - radial * radial);
                     Vector2 rim = v * radial + tangent * reach;
                     speed += Vector2.Perpendicular(rim) * Random.Range(2f, 5f);
-                    bool high = Random.value < (trial ? .39f : .27f);
+                    bool high = Random.value < (lush ? .39f : .27f);
                     float lift = high ? Random.Range(225, 292) : Random.Range(148, 208);
                     float length = high ? Random.Range(3.5f, 5.1f) : Random.Range(1.8f, 3.7f);
-                    if (trial)
+                    if (lush)
                     {
                         lift *= 1.12f;
                         length *= 1.22f;
@@ -138,10 +138,10 @@ namespace RotateCarve
             float scale = view.width / WiperMesh.MowerWidth;
             Vector3 eye = fieldCamera.transform.position;
             // The longer fall from the canopy keeps more cuttings in flight.
-            bool trial = field.CutTrial;
-            int samples = Clamp(RoundToInt(Time.unscaledDeltaTime * (trial ? 2350 : 1850)), heads, 144);
+            bool lush = field.LushGrass;
+            int samples = Clamp(RoundToInt(Time.unscaledDeltaTime * (lush ? 2350 : 1850)), heads, 144);
             // Spread the remaining slots across the bar when a dense burst is still airborne.
-            if (trial) samples = Min(samples, Capacity - count);
+            if (lush) samples = Min(samples, Capacity - count);
             int fresh = 0;
             for (int i = 0; i < samples; i++)
             {
@@ -154,7 +154,7 @@ namespace RotateCarve
                 var p = new Vector2(x, y);
                 Vector2 cut = field.CutPoint(p);
                 bool shortGrass = cut.x >= 0 && cut.x < Board.Width && cut.y >= 0 && cut.y < Board.Height && mask.IsCleared(cut);
-                if (shortGrass && Random.value > (trial ? .65f : .42f)) continue;
+                if (shortGrass && Random.value > (lush ? .65f : .42f)) continue;
                 fresh++;
                 if (count >= Capacity) continue;
                 float lateral = side * 165 + Random.Range(-85, 65);
@@ -164,8 +164,8 @@ namespace RotateCarve
                 float length = high ? Random.Range(4.6f, 7.4f) : Random.Range(2f, 4.6f);
                 if (shortGrass)
                 {
-                    lift *= trial ? .78f : .65f;
-                    length *= trial ? .7f : .5f;
+                    lift *= lush ? .78f : .65f;
+                    length *= lush ? .7f : .5f;
                 }
                 Toss(eye, p, new Vector2(lateral, Random.Range(-130, 35)), lift, length, mower: true);
             }
@@ -179,7 +179,7 @@ namespace RotateCarve
             float height = mower ? WiperMesh.CanopyHeight : WiperMesh.KnifeHeight;
             Vector3 hit = Vector3.Lerp(new Vector3(edge.x, -edge.y, 0), eye, height / -eye.z);
             float size = length > 0 ? length : Random.Range(1.35f, 3.1f);
-            if (field.CutTrial && length == 0) size *= 1.28f;
+            if (field.LushGrass && length == 0) size *= 1.28f;
             clippings[count++] = new Clipping
             {
                 root = mower ? p : field.GrassRoot(p),

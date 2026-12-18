@@ -10,7 +10,7 @@ Shader "RotateCarve/Restoration"
         [HideInInspector] _KnifeHeight("Blade height", Float)=0
         [HideInInspector] _RotorRadius("Rotor radius", Float)=0
         [HideInInspector] _CutProjection("Grass to mask", Vector)=(0,0,1,0)
-        [HideInInspector] _CutTrial("Cut trial", Float)=0
+        [HideInInspector] _LushGrass("Lush grass", Float)=0
         _CutLine("Finishing mower edge",Float)=-10000
     }
     SubShader {
@@ -34,7 +34,7 @@ Shader "RotateCarve/Restoration"
                 half3 blade=MeadowColor(v.texcoord.xy);
                 half3 tint=blade*(v.color.g*1.25)+.16*v.color.r;
                 // Light catches the torn ends as the leaf rolls over.
-                tint+=_CutTrial*v.color.r*v.color.r*half3(.23,.21,.065);
+                tint+=_LushGrass*v.color.r*v.color.r*half3(.23,.21,.065);
                 o.tint=half4(tint,1);
                 return o;
             }
@@ -50,7 +50,8 @@ Shader "RotateCarve/Restoration"
                 half h=v.stem.z, seed=v.stem.w;
                 float2 atKnife=CutPoint(root);
                 float contact=ArmContact(atKnife);
-                if (root.y<=_CutLine) {
+                bool finished=root.y<=_CutLine;
+                if (finished && _LushGrass<.5) {
                     half3 field=MownField(root);
                     float top=saturate(v.shading.y);
                     float spread=.29;
@@ -67,21 +68,26 @@ Shader "RotateCarve/Restoration"
                 float sway=sin(root.x*.042+root.y*.027+_Time.y*1.55+lay*.48);
                 float ripple=sin(root.y*.098-root.x*.067+_Time.y*2.3+seed*.9);
                 float2 wind=float2(2+lay*3.65,0)+WindScale*float2(sway*3+ripple,1.6*sway+ripple);
-                half cut=CutMask(atKnife);
+                if (_LushGrass>.5) wind+=MeadowGust(root,_Time.y)*float2(1,-1);
+                half cut=finished ? 1 : CutMask(atKnife);
                 float2 surface=cut ? atKnife : CanopyPoint(root,_WorldSpaceCameraPos);
                 float3 response=CutterBend(surface);
                 float2 bend=wind*(1-.76*contact)+response.xy*float2(16,-16);
                 bend*=min(1,24*rsqrt(max(1,dot(bend,bend))));
                 if (cut) {
                     // Keep the original base and twist. The last two rows share a cut plane.
-                    float row=min(1,v.shading.y*.5);
-                    float trimmed=row*FirstCutFraction();
+                    float row=min(1,v.shading.y*lerp(.5,1,_LushGrass));
                     float stemLength=-v.vertex.z/max(.001,h*(1.1-.1*h));
+                    float fraction=FirstCutFraction();
+                    if (finished) fraction=min(fraction,FinalHeight()/max(.001,stemLength));
+                    float trimmed=row*fraction;
+                    bend*=finished ? 0 : lerp(1,1.65,_LushGrass);
                     pos.z=-stemLength*trimmed;
                     pos.xy=root*float2(1,-1)+(v.vertex.xy-v.stem.xy)*lerp(.54,.29,row)+bend*trimmed*trimmed;
                     o.pos=UnityWorldToClipPos(pos);
                     o.cutEnd=row;
-                    o.tint=MownField(root)*CutShade(root)*(.37+.15*seed+.61*row+v.shading.x)
+                    float extraLight=finished ? RootLight(FinalHeight())*(1-row) : 0;
+                    o.tint=MownField(root)*CutShade(root)*(.37+.15*seed+.61*row+v.shading.x+extraLight)
                           *(1-.36*contact)*(1+.19*response.z);
                     return o;
                 }
@@ -97,6 +103,7 @@ Shader "RotateCarve/Restoration"
 
                 half3 tip=MeadowColor(root)*(1+.26*patch);
                 half3 color=lerp(half3(.01,.035,.006)+tip*.115,tip*1.14+.062,h*(1.29-.29*h));
+                if (_LushGrass>.5) color=TallGradient(tip,h)*CanopyLight(root,patch);
                 half diffuse=.93+v.shading.x+.15*(seed-.5);
                 o.tint=color*(diffuse+WindScale*(.047*sway+.042*ripple))*(1-.30*contact);
                 return o;
@@ -123,7 +130,7 @@ Shader "RotateCarve/Restoration"
                 half3 grain=tex2D(_ShortGrassTex,(i.board.yx+float2(37,11))/139).rgb;
                 half3 field=MownField(i.board);
                 half variation=.49*(turf.g-.49)+.34*(grain.g-.49);
-                half3 ground=field*(.88+variation);
+                half3 ground=field*(lerp(.88,1,_LushGrass)+variation);
                 half3 bed=lerp(field*.28,ground,Cleared(i.board));
                 return half4(bed*(.59+.41*light),1);
             }

@@ -8,21 +8,22 @@ public static class BoardChecks
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
     static void CheckCuttingSpeed()
     {
-        // Measure travel after the same acceleration ramp on both sides of the trial boundary.
         void CheckTravel(int level, float speed, bool prototype = false)
         {
             var board = new Board(level, prototype);
-            float start = board.Arms[0].Angle;
-            Check(board.Tap(0), "start speed check");
+            // Use the hinted opening so a blocked arm cannot shorten the measured sweep.
+            if (!prototype) board.Hint();
+            int id = prototype ? 0 : board.Selected;
+            var arm = board.Arms[id];
+            float start = arm.Angle;
+            Check(board.Tap(id), "start speed check");
             for (int i = 1; i <= 12; i++) board.AdvanceTurn(1f / 60, i / 60f);
             float expected = speed * (.2f - .11f / 2);
-            Check(Mathf.Abs(board.Arms[0].Angle - start - expected) < .0001f,
+            Check(Mathf.Abs(arm.Angle - start - expected) < .0001f,
                 $"cutter speed on level {level + 1}, prototype {prototype}");
         }
-        CheckTravel(0, 3.6f);
-        CheckTravel(1, 3.6f);
-        CheckTravel(2, 3.6f);
-        CheckTravel(3, 4.25f);
+        for (int level = 0; level < Campaign.Count; level++)
+            CheckTravel(level, 3.6f);
         CheckTravel(0, 4.25f, prototype: true);
     }
 
@@ -703,7 +704,9 @@ public static class BoardChecks
                     Check(arm.Moving && b.Selected == id, $"automatic last cutter {number}/{tap}");
                 else
                     Check(b.Tap(id), $"start {number}/{tap}");
-                for (int frame = 0; arm.Moving && frame < 120; frame++)
+                // A late impact can add 0.34 s of recoil to a 1.8 s sweep at 60 fps.
+                const int maxTurnFrames = 132;
+                for (int frame = 0; arm.Moving && frame < maxTurnFrames; frame++)
                 {
                     bool returning = arm.Recoiling;
                     float angle = arm.Angle, progress = b.Progress;

@@ -51,8 +51,6 @@ namespace RotateCarve
         // Legacy fixture rules use their own index, never the campaign level number.
         public int PrototypeIndex { get; } = -1;
         public bool IsPrototype => PrototypeIndex >= 0;
-        // One switch for the slower sweep, denser clippings and dark finish.
-        internal bool CutTrial => !IsPrototype && Level < 3;
         public int PlayHeight => IsPrototype ? Width : Height;
         public readonly Arm[] Arms;
         public readonly int IceIndex = -1;
@@ -371,7 +369,7 @@ namespace RotateCarve
             }
 
             const float ramp = .11f;
-            float speed = CutTrial ? 3.6f : 4.25f;
+            float speed = IsPrototype ? 4.25f : 3.6f;
             float t = arm.elapsed;
             float distance = speed * (t < ramp ? .5f * t * t / ramp : t - .5f * ramp);
             bool reverse = arm.motion == Motion.Reverse;

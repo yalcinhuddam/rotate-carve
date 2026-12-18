@@ -8,7 +8,7 @@ namespace RotateCarve
     public sealed class RotateCarveGame : MonoBehaviour
     {
         [SerializeField] Camera fieldCamera;
-        [SerializeField, Range(28, 52)] float cameraTilt = 34;
+        [SerializeField, Range(28, 52)] float cameraTilt = 39;
         [SerializeField, Range(15, 30)] float verticalFov = 23;
         public Texture2D grass, shortGrass, tapHand, lawnMotif;
         public Shader restoration, wiperShader, iceShader;
@@ -82,7 +82,8 @@ namespace RotateCarve
         Board.Arm previousFinish;
         float comboAt = float.NegativeInfinity;
         Matrix4x4 restingProjection;
-        float zoom, zoomAtFinish;
+        const float CuttingZoom = .02f;
+        float zoom, zoomAtFinish, turnZoomProgress;
         TurnGuide guide;
         float noticeUntil, stageUntil;
         bool ExpandedBoard => !Puzzle.IsPrototype;
@@ -161,9 +162,12 @@ namespace RotateCarve
             }
             if (Puzzle.IsPrototype) { lo = Vector2.zero; hi = Vector2.one * Board.Width; }
             dirty = true;
-            float verticalPadding = ExpandedBoard ? 10 : 58;
+            // On tablets the raised rotor caps project above the top turning circle.
+            float verticalPadding = ExpandedBoard ? 20 : 58;
             Vector2 room = new(Min(units.x, 380) - 4, units.y - verticalPadding);
-            field.Fit(Puzzle, new Rect(lo, hi - lo), screen / canvas.scaleFactor, center, room, cameraTilt, verticalFov);
+            // Fit the whole turning circle at maximum zoom, including the outer teeth.
+            field.Fit(Puzzle, new Rect(lo, hi - lo), screen / canvas.scaleFactor, center, room,
+                      cameraTilt, verticalFov, CuttingZoom);
             restingProjection = fieldCamera.projectionMatrix;
             zoom = 0;
             wipers.Fit(fieldCamera);
@@ -337,8 +341,12 @@ namespace RotateCarve
             }
         }
 
-        void RenderComboZoom(float now)
+        void RenderCamera(float now, float sweep)
         {
+            // One continuous move for all active arms, even when a tap overlaps another.
+            bool running = Puzzle.InMotion && !Puzzle.Won;
+            turnZoomProgress = MoveTowards(turnZoomProgress, running ? 1 : 0,
+                                          Time.unscaledDeltaTime / (running ? .20f : .32f));
             float age = now - comboAt;
             float impulse = 0;
             if (age < .315f)
@@ -348,9 +356,12 @@ namespace RotateCarve
                     : SmoothStep(peak, 0, (age - .075f) / .24f);
             }
 
+            // Blend the combo pulse into the release without stacking magnifications.
+            float nextZoom = SmoothStep(impulse, CuttingZoom, turnZoomProgress);
+            bool moved = field.FrameSweep(sweep);
+            if (!moved && zoom == nextZoom) return;
+            zoom = nextZoom;
             // Use the same projection for the meadow, cutter overlay and input rays.
-            if (zoom == impulse) return;
-            zoom = impulse;
             var projection = restingProjection;
             projection.m00 *= 1 + zoom;
             projection.m11 *= 1 + zoom;
@@ -475,6 +486,7 @@ namespace RotateCarve
             foreach (var badge in comboBadges) badge.Rect.gameObject.SetActive(false);
             previousFinish = null;
             comboAt = float.NegativeInfinity;
+            turnZoomProgress = 0;
             Puzzle.Finished += FinishCutter;
             Layout();
             ShowMenu(false);
@@ -525,7 +537,9 @@ namespace RotateCarve
         void Render()
         {
             var b = Puzzle; float now = Time.unscaledTime;
-            RenderComboZoom(now);
+            float elapsed = b.Won ? now - b.CompletedAt : 0;
+            float sweep = Clamp01((elapsed - SweepDelay) / SweepDuration);
+            RenderCamera(now, sweep);
             RenderComboBadges(now);
             if (b.Frozen)
             {
@@ -535,8 +549,6 @@ namespace RotateCarve
             RefreshMask();
             mask.Upload();
             if (now >= bendUntil) edgeSlots.Clear();
-            float elapsed = b.Won ? now - b.CompletedAt : 0;
-            float sweep = Clamp01((elapsed - SweepDelay) / SweepDuration);
             // Let the bar clear the title area before showing the success message.
             stageTag.alpha = b.Won ? SmoothStep(0, 1, (sweep - .22f) / .12f)
                 : !ExpandedBoard ? 1 : Clamp01((stageUntil - now) * 3);
