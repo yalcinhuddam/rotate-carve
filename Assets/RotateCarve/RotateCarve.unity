@@ -152,7 +152,6 @@ MonoBehaviour:
   cameraTilt: 39
   verticalFov: 23
   grass: {fileID: 2800000, guid: 4b2196aca27a43f7a26c3211a166bc2a, type: 3}
-  lawnMotif: {fileID: 2800000, guid: 7939aaa9af794b929d79c88be16bb0a9, type: 3}
   tapHand: {fileID: 2800000, guid: 3442fc118a4a400abf5e4ce0d381d901, type: 3}
   shortGrass: {fileID: 2800000, guid: 6fcdfbf9119b467fa8387c0942dbbfcb, type: 3}
   frame: {fileID: 2800000, guid: 6c9dcb32e8256498d8b9c59296f6d6be, type: 3}

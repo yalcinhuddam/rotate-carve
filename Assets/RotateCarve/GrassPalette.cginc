@@ -3,6 +3,7 @@ float4 _BoardSize;
 float4 _CutProjection;
 float _CutLine, _LushGrass;
 float4x4 _MotifProjection;
+float _MotifMipBias;
 #ifdef GRASS_COMPUTE
 Texture2D<float4> _MotifTex, _CutTex;
 SamplerState sampler_CutTex;
@@ -135,6 +136,7 @@ float3 CutterBend(float2 p)
 // broad colours while softening facial details in the tall grass.
 float3 Motif(float2 p, float amount, float mip, float3 artTint)
 {
+    mip = max(0, mip + _MotifMipBias);
     float4 clipPos = mul(_MotifProjection, float4(p.x, -p.y, 0, 1));
     float2 uv = .5 + .5 * clipPos.xy / max(.001, clipPos.w);
     float inside = (clipPos.w > 0 && all(uv == saturate(uv))) ? 1 : 0;

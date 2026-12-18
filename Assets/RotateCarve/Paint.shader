@@ -5,6 +5,7 @@ Shader "RotateCarve/Restoration"
         _MainTex("Grass variation",2D)="white"{}
         _ShortGrassTex("Freshly cut grass",2D)="white"{}
         _CutTex("Mask",2D)="black"{}
+        [HideInInspector] _MotifMipBias("Motif mip bias", Float)=0
         [HideInInspector] _MotifTex("Lawn motif", 2D)="black"{}
         [HideInInspector] _CanopyHeight("Standing grass height", Float)=0
         [HideInInspector] _KnifeHeight("Blade height", Float)=0

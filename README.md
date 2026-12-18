@@ -20,7 +20,7 @@ Buzlu kesiciyi açmak için üzerinde yazan sayıda grubu tamamlayın. Zincir ge
 
 Kamera oyun sırasında tam tepeden bakışa göre 39° eğiktir. Dikey görüş açısı 23°’dir. İlk kesici harekete geçtiğinde kamera 0,20 saniyede %2 yakınlaşır. Eş zamanlı dönüşler ve kombo etkisi bu sınırı aşmaz. Son hareket durunca kamera 0,32 saniyede eski kadrajına döner.
 
-Bölüm sonu kesicisi yolun %30’unu geçtiğinde kamera çimlerin üzerinde yükselmeye başlar. Kesici ekranın altından çıkarken kamera 0°’ye ulaşır ve tavşanı tam tepeden gösterir. Yeni bölüm 39° ile başlar.
+Bölüm sonu kesicisi yolun %30’unu geçtiğinde kamera çimlerin üzerinde yükselmeye başlar. Kesici ekranın altından çıkarken kamera 0°’ye ulaşır ve bölümün görselini tam tepeden gösterir. Yeni bölüm 39° ile başlar.
 
 ## 3D modelleri ayarlama
 
@@ -37,18 +37,33 @@ Bölüm sonu kesicisi yolun %30’unu geçtiğinde kamera çimlerin üzerinde y�
 - [Chips.cs](Assets/RotateCarve/Scripts/Chips.cs) biçilen sapın rengini alıp parçaları bıçak yüksekliğinden savurur. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) çimlerin kesicinin önünde yatmasını ve arkasında toparlanmasını hem Minions Art ile hem de alternatif çizim yönteminde yönetir.
 - [WiperView.cs](Assets/RotateCarve/Scripts/WiperView.cs) kesicileri çimlerle aynı kamerada çizer. Uzun çimler gövdenin alt yarısını örter, kesimle birlikte metal kenarlar görünür. [Wiper.shader](Assets/RotateCarve/Wiper.shader) yüzeyleri ve temas gölgesini işler. Play modunda modelleri **Rotate Carve → 3D Wipers** altında inceleyebilirsiniz.
 - [PaintMask.cs](Assets/RotateCarve/Scripts/PaintMask.cs) bıçakların fiziksel olarak biçtiği alanı tutar. Renk sınırları kesicilerin hareketini veya tamamlanma koşullarını etkilemez.
-- [GrassField.cs](Assets/RotateCarve/Scripts/GrassField.cs) her çim sapının bıçak düzlemiyle kesiştiği noktayı kesim maskesine yansıtır. Bu sayede perspektif kamerada kesilen alan bıçakla aynı hizada kalır. Oyuncunun bıçakları her sapı kendi boyuna orantılı olarak kısaltır. Kısa çim daha koyudur ve uzun çimler sınırda gölge bırakır. Bölüm sonunda uzun kesici hem tavşanın üzerindeki hem de çevresindeki çimi aynı kısa boya indirir.
-- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş, zincir gerilimi, kopma, buz kilidi, kombo zamanlaması ve 30 bölümün dokunma sıralarını kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
+- [GrassField.cs](Assets/RotateCarve/Scripts/GrassField.cs) her çim sapının bıçak düzlemiyle kesiştiği noktayı kesim maskesine yansıtır. Bu sayede perspektif kamerada kesilen alan bıçakla aynı hizada kalır. Oyuncunun bıçakları her sapı kendi boyuna orantılı olarak kısaltır. Kısa çim daha koyudur ve uzun çimler sınırda gölge bırakır. Bölüm sonunda uzun kesici hem görselin üzerindeki hem de çevresindeki çimi aynı kısa boya indirir.
+- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş, zincir gerilimi, kopma, buz kilidi, kombo zamanlaması, bölüm görsellerini ve 30 bölümün dokunma sıralarını kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
 
-## Arşivdeki görseller
+## Bölüm görselleri
 
-Tüm bölümlerde `Lawn Motif` alanındaki [tavşan görseli](Assets/RotateCarve/Art/Archive/GrassMotifs/Bunny.png) çimlere renk verir. Çevredeki çim yeşil kalır. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) uzun çimlerde görselin renklerini tutamlara ortalama %25 oranında dağıtır ve yüz ayrıntılarını yumuşatır. Kısa çimlerin dokusu tavşanın üzerinde de görünür.
+[Campaign.cs](Assets/RotateCarve/Scripts/Campaign.cs) her bölümü [GrassMotifs](Assets/RotateCarve/Art/Resources/GrassMotifs) klasöründeki bir görselle eşleştirir. Bölüm değiştirilince `GrassField` yeni görseli zemine, çimlere ve uçuşan parçalara bağlar, önceki dokuyu bellekten çıkarır. Bir bölümü tekrar açınca aynı görsel gelir.
 
-**Kampanyada çim ve kesim**
+| Bölüm | Görsel | Bölüm | Görsel | Bölüm | Görsel |
+| ---: | --- | ---: | --- | ---: | --- |
+| 1 | Tavşan | 11 | Koala | 21 | Penguen |
+| 2 | Yavru tilki | 12 | Çilek | 22 | Ananas |
+| 3 | Sıcak hava balonu | 13 | Deniz feneri | 23 | Çaydanlık |
+| 4 | Baykuş | 14 | Ördek yavrusu | 24 | Bal arısı |
+| 5 | Ayçiçeği | 15 | Fotoğraf makinesi | 25 | Masal şatosu |
+| 6 | Yelkenli | 16 | Deniz kaplumbağası | 26 | Fil yavrusu |
+| 7 | Panda | 17 | Mantar | 27 | Laleler |
+| 8 | Kap kek | 18 | Gitar | 28 | Hazine sandığı |
+| 9 | Kelebek | 19 | Kedi yavrusu | 29 | Papağan |
+| 10 | Roket | 20 | Yel değirmeni | 30 | Taç |
+
+## Çim ve kesim
+
+[GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) uzun çimlerde görselin renklerini tutamlara ortalama %25 oranında dağıtır ve ayrıntıları yumuşatır. Çevredeki çimler yeşil kalır.
 
 30 bölümün tamamında kesici kolu engel yoksa bir turu yaklaşık 1,80 saniyede tamamlar ve yoğun çim parçaları savurur. Minions Art’ın varsayılan ayarında her tutamda 8 sap bulunur. Alternatif çizim yönteminde tutam başına 6 sap vardır. Rüzgâr komşu tutamları birlikte eğer. Kesim sınırında uzun çimler kısa çimlere gölge düşürür.
 
-İlk kesimden sonra her sapın başlangıç boyunun %42’si kalır. Bölüm sonu kesicisi aynı sapları 6,5 oyun birimine indirir. İki kesimde de tavşanın renk katkısı %56’dır. Köklerin yerleri ve koyu zemin rengi sabit kalır. Saplar kısaldıkça kökler daha fazla ışık alır.
+İlk kesimden sonra her sapın başlangıç boyunun %42’si kalır. Bölüm sonu kesicisi aynı sapları 6,5 oyun birimine indirir. İki kesimde de görselin renk katkısı %56’dır. Köklerin yerleri ve koyu zemin rengi sabit kalır. Saplar kısaldıkça kökler daha fazla ışık alır.
 
 Editördeki ayrı prototip tahtaları önceki çim görünümünü ve yaklaşık 1,53 saniyelik tam tur süresini korur.
 

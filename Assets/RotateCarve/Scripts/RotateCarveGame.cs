@@ -10,7 +10,7 @@ namespace RotateCarve
         [SerializeField] Camera fieldCamera;
         [SerializeField, Range(28, 52)] float cameraTilt = 39;
         [SerializeField, Range(15, 30)] float verticalFov = 23;
-        public Texture2D grass, shortGrass, tapHand, lawnMotif;
+        public Texture2D grass, shortGrass, tapHand;
         public Shader restoration, wiperShader, iceShader;
 #if UNITY_EDITOR
         [Header("Editor preview (Play Mode)")]
@@ -202,7 +202,6 @@ namespace RotateCarve
             // Keep an older in-memory scene playable without overwriting Inspector edits.
             const string art = "Assets/RotateCarve/Art/";
             if (!grass) grass = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "Grass.png");
-            if (!lawnMotif) lawnMotif = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "Archive/GrassMotifs/Bunny.png");
             if (!tapHand) tapHand = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "TapHand.png");
             if (!shortGrass) shortGrass = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "ShortGrass.png");
 #endif
@@ -212,7 +211,7 @@ namespace RotateCarve
             canvas = ui.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             mask = new PaintMask();
-            field = new GrassField(transform, fieldCamera, restoration, wiperShader, mask, grass, shortGrass, lawnMotif);
+            field = new GrassField(transform, fieldCamera, restoration, wiperShader, mask, grass, shortGrass);
             root = Box(ui.transform, "Board", 0, 0, 0, 0);
             root.anchorMin = Vector2.zero;
             root.anchorMax = Vector2.one;
@@ -454,6 +453,8 @@ namespace RotateCarve
 #else
             Puzzle = new Board(level);
 #endif
+            // The prototype boards share the first lawn. Campaign stages each have their own.
+            field.SetMotif(Campaign.Get(Puzzle.IsPrototype ? 0 : level).MotifPath);
             Puzzle.IsAreaCleared = arm =>
             {
                 RefreshMask();

@@ -36,14 +36,15 @@ namespace RotateCarve
         readonly List<Transform> tiles = new();
         readonly Material leaves;
         readonly Material Ground;
-        readonly Texture motif;
+        Texture2D motif;
+        float motifMipBias;
         Matrix4x4 motifProjection;
         Vector4 cutProjection;
         ComputeShader boundShader;
         bool fullyCut;
 
         public GrassField(Transform parent, Camera camera, Shader shader, Shader wiperShader, PaintMask mask,
-                          Texture grass, Texture shortGrass, Texture lawnMotif)
+                          Texture grass, Texture shortGrass)
         {
             this.camera = camera;
             camera.cullingMask = 1 << Layer;
@@ -56,8 +57,6 @@ namespace RotateCarve
             Ground.SetTexture("_CutTex", mask.Texture);
             Ground.SetVector("_BoardSize", new Vector4(Board.Width, Board.Height, 0, 0));
             Ground.SetTexture("_ShortGrassTex", shortGrass);
-            motif = lawnMotif ? lawnMotif : Texture2D.blackTexture;
-            Ground.SetTexture("_MotifTex", motif);
             plane = new Mesh { name = "Lawn bed" };
             plane.vertices = new[] { Vector3.zero, Vector3.right, Vector3.right + Vector3.down, Vector3.down };
             plane.triangles = new[] { 0, 1, 2, 0, 2, 3 };
@@ -101,6 +100,38 @@ namespace RotateCarve
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             return obj.transform;
+        }
+
+        // Swap all three material inputs before Fit calculates the new projection.
+        // DrawGrass also binds this texture on each compute dispatch.
+        public void SetMotif(string path)
+        {
+            var next = Resources.Load<Texture2D>(path);
+            if (!next)
+            {
+                Debug.LogError($"Missing lawn motif at Resources/{path}");
+                next = Texture2D.blackTexture;
+            }
+            if (motif == next) return;
+
+            // Match the apparent detail of the original 1536 px bunny on smaller imports.
+            motifMipBias = Log(next.height / 1536f, 2);
+            if (next != Texture2D.blackTexture && motifMipBias != 0) next.filterMode = FilterMode.Trilinear;
+            void Bind(Material material)
+            {
+                material.SetTexture("_MotifTex", next);
+                material.SetFloat("_MotifMipBias", motifMipBias);
+            }
+            Bind(Ground);
+            Bind(clippings);
+            if (leaves) Bind(leaves);
+            ReleaseMotif();
+            motif = next;
+        }
+
+        void ReleaseMotif()
+        {
+            if (motif && motif != Texture2D.blackTexture) Resources.UnloadAsset(motif);
         }
 
         // Same transform as CutPoint in GrassPalette.cginc. The mower samples
@@ -290,6 +321,7 @@ namespace RotateCarve
             var shader = boundShader;
             shader.SetVector("_BoardSize", new Vector4(Board.Width, Board.Height, 0, 0));
             shader.SetMatrix("_MotifProjection", motifProjection);
+            shader.SetFloat("_MotifMipBias", motifMipBias);
             shader.SetVector("_CutProjection", cutProjection);
             shader.SetFloat("_BoardScale", BoardScale);
             shader.SetFloat("_LushGrass", LushGrass ? 1f : 0f);
@@ -472,6 +504,7 @@ namespace RotateCarve
             Object.Destroy(clippings);
             Object.Destroy(Ground);
             Object.Destroy(leaves);
+            ReleaseMotif();
         }
     }
 }

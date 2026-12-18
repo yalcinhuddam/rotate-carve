@@ -438,6 +438,20 @@ public static class BoardChecks
         }
     }
 
+    static void CheckLawnMotifs()
+    {
+        Check(Campaign.Get(0).MotifPath == "GrassMotifs/Bunny", "first lawn must reveal the bunny");
+        var paths = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int level = 0; level < Campaign.Count; level++)
+        {
+            string path = Campaign.Get(level).MotifPath;
+            Check(paths.Add(path), $"repeated lawn motif {path} on level {level + 1}");
+            var importer = AssetImporter.GetAtPath($"Assets/RotateCarve/Art/Resources/{path}.png") as TextureImporter;
+            Check(importer && importer.mipmapEnabled && importer.alphaIsTransparency,
+                $"missing lawn texture, mipmaps or transparency on level {level + 1} ({path})");
+        }
+    }
+
     static void CheckGrassPatterns()
     {
         for (int level = 0; level < Campaign.Count; level++)
@@ -781,6 +795,7 @@ public static class BoardChecks
         CheckCampaign();
         CheckMultiBladePaint();
         CheckMowing();
+        CheckLawnMotifs();
         CheckGrassPatterns();
         CheckGrassCompletion();
         CheckUntouchedCutter();
