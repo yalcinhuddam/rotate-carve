@@ -104,7 +104,7 @@ namespace RotateCarve
 
         public bool Render(Board b, float now)
         {
-            if (b.IsPrototype && (b.PrototypeIndex < 4 || b.PrototypeIndex > 10)) return false;
+            if (b.PrototypeIndex < 4 || b.PrototypeIndex == 7 || b.PrototypeIndex > 10) return false;
             used = 0; changed = false;
             var a = b.Arms[0];
             float size = Scale(a,now);
@@ -121,16 +121,6 @@ namespace RotateCarve
                     break;
                 case 5: Gate(b,now); break;
                 case 6: Key(b,now); break;
-                case -1:
-                case 7:
-                    for (int i=0; i<b.Arms.Length; i++)
-                    {
-                        var arm = b.Arms[i];
-                        if (!arm.ReverseNext && b.Ratchet(i) == 0) continue;
-                        Draw(arm.ReverseNext ? Fixture.Counter : Fixture.Clockwise,arm.Origin,
-                            arm.Angle+PI,-.7f,Scale(arm,now));
-                    }
-                    break;
                 case 8: Draw(Fixture.Ring,a.Origin,b.RingAngle,0,size); break;
                 case 9:
                     Gate(b,now);

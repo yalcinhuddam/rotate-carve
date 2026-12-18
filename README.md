@@ -10,7 +10,7 @@ Unity 6000.4.0f1 ile yapılmış 30 bölümlü çim kesme bulmacası. Oyun C# ve
 
 Kesicinin koluna ya da bıçağına dokunun veya fareyle tıklayın. Beklerken uçtaki bıçaklar çimi kesmeden yavaşça döner. İlk dokunuş bıçakları hızlandırır ve kolu saat yönünde çalıştırır. Kendi dairesindeki son çim biçildiği anda kesici kaybolur. Diğer kesiciler bu alanı tamamen biçerse hiç dokunmadığınız kesici de otomatik olarak kaybolur. Çim varken bir engele çarparsa geri sekip durur. Aynı kesiciye tekrar dokunarak ters yönde çalıştırabilirsiniz. Her çarpışmadan sonra yön değişir. Hareket sırasında aynı kesiciye dokunmak dönüşü kesmez. Aynı yerden geçmek kesilen çim miktarını artırmaz.
 
-Birden fazla kesiciyi aynı anda çalıştırabilirsiniz. Her kesicinin yönü bağımsızdır. İlk bölümde her iki kesiciyi de dokunarak başlatırsınız. İkinci bölümden itibaren son kesici kendiliğinden çalışır ve alanındaki son çimi biçince kaybolur. İki hareketli kesici çarpışırsa ikisi de yön değiştirir. Klavyede Boşluk sonraki kesiciyi seçer, Enter veya ok tuşlarından biri dönüşü başlatır.
+Birden fazla kesiciyi aynı anda çalıştırabilirsiniz. Her kesicinin yönü bağımsızdır. İlk bölümde el animasyonu dokunacağınız kesiciyi gösterir. Her iki kesiciyi de dokunarak başlatırsınız. İkinci bölümden itibaren son kesici kendiliğinden çalışır ve alanındaki son çimi biçince kaybolur. İki hareketli kesici çarpışırsa ikisi de yön değiştirir. Klavyede Boşluk sonraki kesiciyi seçer, Enter veya ok tuşlarından biri dönüşü başlatır.
 
 İki kesici en fazla 1 saniye arayla alanlarını tamamlarsa **Combo x2** başlar. Kombo yazısı alanını tamamlayan kesicinin merkezinden yukarı süzülerek kaybolur. Tamamlanan her yeni kesici bu süreyi yeniler ve çarpanı bir artırır. Aynı vidaya bağlı bıçaklar tek kesici sayılır. Çarpışma puan kazandırmaz. Kombo yükseldikçe sesler tizleşir ve daha fazla çim havalanır.
 
@@ -18,9 +18,7 @@ Buzlu kesiciyi açmak için üzerinde yazan sayıda grubu tamamlayın. Zincir ge
 
 ## Kamera
 
-Kamera oyun sırasında tam tepeden bakışa göre 39° eğiktir. Dikey görüş açısı 23°’dir. İlk kesici harekete geçtiğinde kamera 0,20 saniyede %2 yakınlaşır. Eş zamanlı dönüşler ve kombo etkisi bu sınırı aşmaz. Son hareket durunca kamera 0,32 saniyede eski kadrajına döner.
-
-Bölüm sonu kesicisi yolun %30’unu geçtiğinde kamera çimlerin üzerinde yükselmeye başlar. Kesici ekranın altından çıkarken kamera 0°’ye ulaşır ve bölümün görselini tam tepeden gösterir. Yeni bölüm 39° ile başlar.
+Kamera tam tepeden bakışa göre 39° eğiktir. Dikey görüş açısı 23°’dir. Dokunma, kombo ve bölüm sonu boyunca kadraj sabit kalır. Uzun kesici 3,2 saniyede yukarıdan aşağıya inerken bıçakları 10 tur döner.
 
 ## 3D modelleri ayarlama
 

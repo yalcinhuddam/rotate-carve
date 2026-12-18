@@ -126,14 +126,14 @@ namespace RotateCarve
                 (101,142,84,90), (222,147,89,100), (82,246,65,-190),
                 (231,291,80,-35), (134,347,91,-45), (99,456,82,90),
                 (245,443,66,35), (102,576,85,-5), (228,578,83,120)).ThawAfter(4),
-            new Stage("Okun izi", "Turtle", "Oklar kesicilerin dönüş yönünü gösterir.", -1,
+            new Stage("İkili dönüş", "Turtle", "İki kesiciyi peş peşe çalıştır.", -1,
                 (160,204,150,25), (160,517,150,-155))
                 .OneWay(0).OneWay(1),
-            new Stage("Arkadaki kol", "Mushroom", "Ortadaki okun yolunu iki uçtan aç.", -1,
+            new Stage("Arkadaki kol", "Mushroom", "Ortadaki kola iki uçtan yer aç.", -1,
                 (105,150,82,-65), (212,153,85,135), (160,350,137,-110),
                 (104,550,81,-90), (211,545,86,-85))
                 .OneWay(2),
-            new Stage("Tek geçit", "Guitar", "Oklu kola yer açmak için komşusuna dokun.", -1,
+            new Stage("Tek geçit", "Guitar", "Soldaki kollara yer açmak için sağdakilere dokun.", -1,
                 (101,150,90,-68), (220,149,89,170), (94,285,83,0),
                 (227,287,82,-70), (94,431,83,45), (218,424,91,105),
                 (102,580,91,-125), (216,578,93,-70))
@@ -142,7 +142,7 @@ namespace RotateCarve
                 (160,197,151,112), (55,336,48,120), (265,383,48,140),
                 (160,522,151,-40))
                 .OneWay(0).OneWay(3),
-            new Stage("Buzlu dönüş", "Windmill", "Üç kol bitir. Okların yönüne dikkat et.", 4,
+            new Stage("Buzlu dönüş", "Windmill", "Buzu kırmak için üç kolu bitir.", 4,
                 (107,144,91,-138), (224,142,89,-155), (97,276,81,-10),
                 (232,280,81,-120), (99,398,83,-110), (226,420,87,80),
                 (72,500,56,70), (214,563,99,-130), (82,596,66,-140))
@@ -155,17 +155,17 @@ namespace RotateCarve
                 (230,276,68,115), (153,430,145,-105), (80,594,72,-25),
                 (221,589,77,-30))
                 .OneWay(0).ThawAfter(2),
-            new Stage("Merkezden kenara", "Teapot", "Dört kol bitir. Buzdaki oku serbest bırak.", 4,
+            new Stage("Merkezden kenara", "Teapot", "Dört kolu bitirip ortadaki buzu kır.", 4,
                 (97,134,81,130), (216,149,96,35), (80,249,64,-70),
                 (233,279,79,-125), (138,363,105,135), (81,476,65,130),
                 (235,444,77,60), (98,578,82,155), (220,568,92,-130))
                 .OneWay(4).ThawAfter(4),
-            new Stage("İki çift", "Bee", "Oklu kolları açmak için komşularına dokun.", -1,
+            new Stage("İki çift", "Bee", "Sağ alttaki koldan başla.", -1,
                 (99,179,87,25), (209,178,86,60), (94,321,82,-15),
                 (219,311,76,125), (95,451,83,95), (215,446,80,120),
                 (98,587,86,-75), (211,589,84,-85))
                 .OneWay(3).OneWay(6),
-            new Stage("Üç ok", "Castle", "Üç okun yolunu sırayla aç.", -1,
+            new Stage("Kale kapısı", "Castle", "En alttaki kısa koldan başla.", -1,
                 (95,107,82,5), (221,114,89,100), (84,220,71,-140),
                 (232,225,81,-180), (93,331,80,85), (233,343,77,80),
                 (98,456,85,-140), (223,456,87,-140), (75,571,62,162),

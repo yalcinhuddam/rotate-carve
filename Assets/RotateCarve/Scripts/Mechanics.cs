@@ -41,7 +41,7 @@ namespace RotateCarve
             5 => "Sol kolun ucunu altın düğmede bırak. Sağdaki bariyer iner.",
             6 when Flying => "Anahtar kilide gidiyor…",
             6 => "Sol üstteki bıçakla altın anahtara dokun.",
-            7 => "Her bıçak yalnızca kendi okunun gösterdiği yönde döner.",
+            7 => "Çarpan kola tekrar dokun. Ters yönde döner.",
             8 when !HasRing => "Kalan bıçakları tam tur döndür.",
             8 when Arms[0].Angle - RingAngle >= RingTravel - .01f => "Turkuaz tutamaktan halkayı saat yönünde çevir.",
             8 when RingAngle - Arms[0].Angle >= RingTravel - .01f => "Halkayı saat yönünün tersine çevir ya da kolu ileri götür.",

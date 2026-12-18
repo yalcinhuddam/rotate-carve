@@ -12,8 +12,6 @@ namespace RotateCarve
         internal const int Layer = 2;
         const int TileSize = 144;
         Rect groundBounds;
-        Vector3 playFocus, revealFocus;
-        float playDistance, revealDistance, playTilt, revealProgress;
         // One segment per blade, including idle arms. Matches GrassPalette.cginc.
         internal const int MaxEdges = 24;
         readonly Vector4[] arms = new Vector4[MaxEdges];
@@ -146,14 +144,8 @@ namespace RotateCarve
             return new Vector2(hit.x, -hit.y);
         }
 
-        void IncludeFootprint(ref Vector2 lo, ref Vector2 hi)
-        {
-            lo = Vector2.Min(lo, Vector2.Min(BoardPoint(0, 1), BoardPoint(0, 0)));
-            hi = Vector2.Max(hi, Vector2.Max(BoardPoint(1, 1), BoardPoint(1, 0)));
-        }
-
         public void Fit(Board board, Rect play, Vector2 screen, Vector2 offset, Vector2 room,
-                        float tilt, float fov, float peakZoom)
+                        float tilt, float fov)
         {
             // Materials are reused across levels, including when returning from the menu.
             LushGrass = !board.IsPrototype;
@@ -165,7 +157,9 @@ namespace RotateCarve
             // Fit the projected turning circles, including the larger near side of
             // each circle. The support of a circle along a frustum plane is r * |n|.
             float sin = Sin(tilt * Deg2Rad), cos = Cos(tilt * Deg2Rad);
-            float focal = screen.y * .5f * (1 + peakZoom) / Tan(fov * .5f * Deg2Rad);
+            // Keep the idle framing with 2% clearance for the outer teeth.
+            const float framingMargin = 1.02f;
+            float focal = screen.y * .5f * framingMargin / Tan(fov * .5f * Deg2Rad);
             float slopeX = 2 * focal / room.x, slopeY = 2 * focal * cos / room.y;
             // Balance the near and far edges in projection, then centre the
             // outermost turning circles even when they lie at different depths.
@@ -186,14 +180,9 @@ namespace RotateCarve
             distance = Max(distance, (focus.y - play.yMin) * (slopeY - sin));
             if (board.IsPrototype) distance = Max(distance, play.width * .5f * slopeX + (play.yMax - focus.y) * sin);
 
-            playFocus = new Vector3(focus.x, -focus.y, 0);
-            playTilt = tilt;
-            playDistance = distance;
-            // On stacked two-cutter boards, keep the eyes out of the uncut
-            // strip between the discs. The final camera centres the same motif.
-            float offsetY = board.Arms.Length == 2 && play.height > play.width * 1.5f ? .09f * play.height : 0;
-            revealFocus = new Vector3(play.center.x, -play.center.y + offsetY, 0);
-            revealDistance = distance * .94f;
+            var rotation = Quaternion.Euler(-tilt, 0, 0);
+            var target = new Vector3(focus.x, -focus.y, 0);
+            camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * distance, rotation);
             camera.nearClipPlane = distance * .1f;
             camera.farClipPlane = distance * 2;
             camera.fieldOfView = fov;
@@ -204,25 +193,22 @@ namespace RotateCarve
             projection.m12 -= 2 * offset.y / screen.y;
             camera.projectionMatrix = projection;
 
-            // Keep both ends of the camera move on the same patch of grass.
-            Vector2 corner = focus, limit = focus;
-            FrameLawn(1);
-            // Anchor the motif to the lawn. Fit its proportions in the final
-            // camera view once, then keep the same points through the sweep.
+            // Project the artwork once in the same view used for cutting and the finish.
             float aspect = (float)motif.width / motif.height;
             float width = Min(room.x * .95f, room.y * .78f * aspect);
-            var projectionForMotif = camera.projectionMatrix;
-            projectionForMotif.m02 = projectionForMotif.m12 = 0;
             var scale = new Vector3(screen.x / width, screen.y * aspect / width, 1);
+            var projectionForMotif = camera.projectionMatrix;
+            projectionForMotif.m02 = 0;
+            // Keep the eyes above the gap between two stacked cuts.
+            bool stacked = board.Arms.Length == 2 && play.height > play.width * 1.5f;
+            projectionForMotif.m12 = stacked ? .18f / scale.y : 0;
             motifProjection = motif == Texture2D.blackTexture ? Matrix4x4.zero :
                 Matrix4x4.Scale(scale) * projectionForMotif * camera.worldToCameraMatrix;
             Ground.SetMatrix("_MotifProjection", motifProjection);
             clippings.SetMatrix("_MotifProjection", motifProjection);
             if (leaves) leaves.SetMatrix("_MotifProjection", motifProjection);
-            IncludeFootprint(ref corner, ref limit);
-            FrameLawn(0);
-            // Intersect each upright stem with the knife plane, then project
-            // that point back into the board mask. Freeze it for the final pan.
+
+            // Project each upright stem back into the board mask at the knife plane.
             Vector3 eye = camera.transform.position;
             float ratio = WiperMesh.KnifeHeight / (-eye.z - WiperMesh.KnifeHeight);
             cutProjection = new Vector4(-eye.x * ratio, eye.y * ratio, 1 + ratio, 0);
@@ -234,7 +220,8 @@ namespace RotateCarve
                 leaves.SetFloat("_KnifeHeight", WiperMesh.KnifeHeight);
                 leaves.SetFloat("_RotorRadius", WiperMesh.GripRadius);
             }
-            IncludeFootprint(ref corner, ref limit);
+            Vector2 corner = Vector2.Min(BoardPoint(0, 1), BoardPoint(0, 0));
+            Vector2 limit = Vector2.Max(BoardPoint(1, 1), BoardPoint(1, 0));
             Vector2 window = limit - corner;
             groundBounds = Viewport = new Rect(corner, window);
             soil.localPosition = new Vector3(corner.x, -corner.y, 0);
@@ -262,25 +249,6 @@ namespace RotateCarve
                     tile.localPosition = new Vector3(x * TileSize, -y * TileSize, 0);
                 }
             for (; count < tiles.Count; count++) tiles[count].gameObject.SetActive(false);
-        }
-
-        // Let the last cutter fade before following the bar into an overhead view.
-        public bool FrameSweep(float sweep)
-        {
-            float reveal = SmoothStep(0, 1, InverseLerp(.30f, 1, sweep));
-            if (reveal == revealProgress) return false;
-            FrameLawn(reveal);
-            return true;
-        }
-
-        // Orbit the fixed lawn. The cut mask and motif stay anchored to the same roots.
-        void FrameLawn(float reveal)
-        {
-            revealProgress = reveal;
-            var rotation = Quaternion.Euler(-Lerp(playTilt, 0, reveal), 0, 0);
-            Vector3 target = Vector3.Lerp(playFocus, revealFocus, reveal);
-            float distance = Lerp(playDistance, revealDistance, reveal);
-            camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * distance, rotation);
         }
 
         void FitMeadow(Vector2 corner, Vector2 window)
@@ -352,7 +320,8 @@ namespace RotateCarve
             float axle = CutLine - .92f * WiperMesh.MowerRadius * scale;
             WiperMesh.PlaceOnGrass(mower, camera.transform.position, new Vector3(left.x, -axle, 0),
                                    WiperMesh.CanopyHeight, scale, scale * .65f);
-            mowerFinish.SetFloat("_Spin", -sweep * Board.Tau * 8);
+            // Keep the heads spinning at about three turns per second on the slower pass.
+            mowerFinish.SetFloat("_Spin", -sweep * Board.Tau * 10);
         }
 
         int TraceArms(Board board)

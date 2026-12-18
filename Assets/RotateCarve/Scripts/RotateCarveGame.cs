@@ -27,7 +27,7 @@ namespace RotateCarve
         static readonly string[] PrototypeNames = { "Temel", "Zincir", "Gergin zincir", "Buz", "Dişliler",
             "Düğme ve bariyer", "Altın anahtar", "Tek yön", "Kilit halkası", "Mıknatıslı uçlar", "Raylı vida", "Çoklu zincir" };
         const string SaveKey = "RotateCarve.Campaign";
-        const float SweepDelay = .17f, SweepDuration = 2.6f;
+        const float SweepDelay = .17f, SweepDuration = 3.2f;
         const float SweepEnd = SweepDelay + SweepDuration, ContinueAfter = SweepEnd + .1f;
         WiperView wipers;
         RectTransform root, hud, menu;
@@ -80,10 +80,6 @@ namespace RotateCarve
         readonly System.Collections.Generic.List<ComboBadge> comboBadges = new();
         const float ComboLifetime = .9f;
         Board.Arm previousFinish;
-        float comboAt = float.NegativeInfinity;
-        Matrix4x4 restingProjection;
-        const float CuttingZoom = .02f;
-        float zoom, zoomAtFinish, turnZoomProgress;
         TurnGuide guide;
         float noticeUntil, stageUntil;
         bool ExpandedBoard => !Puzzle.IsPrototype;
@@ -165,14 +161,11 @@ namespace RotateCarve
             // On tablets the raised rotor caps project above the top turning circle.
             float verticalPadding = ExpandedBoard ? 20 : 58;
             Vector2 room = new(Min(units.x, 380) - 4, units.y - verticalPadding);
-            // Fit the whole turning circle at maximum zoom, including the outer teeth.
             field.Fit(Puzzle, new Rect(lo, hi - lo), screen / canvas.scaleFactor, center, room,
-                      cameraTilt, verticalFov, CuttingZoom);
-            restingProjection = fieldCamera.projectionMatrix;
-            zoom = 0;
+                      cameraTilt, verticalFov);
             wipers.Fit(fieldCamera);
-            if (guide.enabled) guide.SetVerticesDirty();
             if (Puzzle.Frozen) PositionIceBadge();
+            if (guide.enabled) guide.SetVerticesDirty();
         }
 
         // The HUD stays in screen space. Project gameplay markers onto that same canvas.
@@ -305,8 +298,6 @@ namespace RotateCarve
                 badge.Started = arm.Removed;
                 badge.Multiplier.text = "x" + count;
                 badge.Rect.gameObject.SetActive(true);
-                comboAt = arm.Removed;
-                zoomAtFinish = zoom;
             }
             if (arm.stoppedByImpact) noticeUntil = 0;
             previousFinish = arm;
@@ -338,35 +329,6 @@ namespace RotateCarve
                 p.y += Min(36, top - p.y) * (1 - (1 - t) * (1 - t));
                 badge.Rect.anchoredPosition = p;
             }
-        }
-
-        void RenderCamera(float now, float sweep)
-        {
-            // One continuous move for all active arms, even when a tap overlaps another.
-            bool running = Puzzle.InMotion && !Puzzle.Won;
-            turnZoomProgress = MoveTowards(turnZoomProgress, running ? 1 : 0,
-                                          Time.unscaledDeltaTime / (running ? .20f : .32f));
-            float age = now - comboAt;
-            float impulse = 0;
-            if (age < .315f)
-            {
-                float peak = Min(.018f, .006f + .002f * Puzzle.ComboCount);
-                impulse = age < .075f ? SmoothStep(zoomAtFinish, peak, age / .075f)
-                    : SmoothStep(peak, 0, (age - .075f) / .24f);
-            }
-
-            // Blend the combo pulse into the release without stacking magnifications.
-            float nextZoom = SmoothStep(impulse, CuttingZoom, turnZoomProgress);
-            bool moved = field.FrameSweep(sweep);
-            if (!moved && zoom == nextZoom) return;
-            zoom = nextZoom;
-            // Use the same projection for the meadow, cutter overlay and input rays.
-            var projection = restingProjection;
-            projection.m00 *= 1 + zoom;
-            projection.m11 *= 1 + zoom;
-            fieldCamera.projectionMatrix = projection;
-            wipers.Fit(fieldCamera);
-            if (Puzzle.Frozen) PositionIceBadge();
         }
 
         void ShowMenu(bool open)
@@ -486,8 +448,6 @@ namespace RotateCarve
             Puzzle.ToothClick += Sound.Click;
             foreach (var badge in comboBadges) badge.Rect.gameObject.SetActive(false);
             previousFinish = null;
-            comboAt = float.NegativeInfinity;
-            turnZoomProgress = 0;
             Puzzle.Finished += FinishCutter;
             Layout();
             ShowMenu(false);
@@ -540,7 +500,6 @@ namespace RotateCarve
             var b = Puzzle; float now = Time.unscaledTime;
             float elapsed = b.Won ? now - b.CompletedAt : 0;
             float sweep = Clamp01((elapsed - SweepDelay) / SweepDuration);
-            RenderCamera(now, sweep);
             RenderComboBadges(now);
             if (b.Frozen)
             {

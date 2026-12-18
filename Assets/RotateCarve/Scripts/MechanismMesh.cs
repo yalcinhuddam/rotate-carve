@@ -6,7 +6,7 @@ namespace RotateCarve
     internal enum Fixture
     {
         Gear, Bearing, ButtonBase, Button, Wire, Slot, Barrier, Lit, Lock, Shackle, Key,
-        Clockwise, Counter, Ring, Positive, Negative, Bolt, Track, Carriage, Pin, Star, Stop
+        Ring, Positive, Negative, Bolt, Track, Carriage, Pin, Star, Stop
     }
 
     // All fixtures use the same vertex layout and light response as the scraper.
@@ -15,7 +15,7 @@ namespace RotateCarve
         static readonly Color32 Brass = new(247, 163, 42, 254), Gold = new(255, 204, 77, 254),
             Light = new(255, 237, 154, 254), Bronze = new(146, 74, 17, 254), Ink = new(28, 44, 53, 255),
             Red = new(242, 52, 39, 255), Blue = new(22, 122, 247, 255), Aqua = new(0, 231, 203, 255),
-            Orange = new(255, 119, 6, 255), White = new(255, 254, 231, 255), Mint = new(106, 255, 167, 255);
+            White = new(255, 254, 231, 255), Mint = new(106, 255, 167, 255);
 
         void Bar(float x, float y, float w, float h, float z, Color32 c, float angle = 0, float corner = .45f, float depth = .6f)
         {
@@ -79,29 +79,6 @@ namespace RotateCarve
             Disc(6.8f, -.5f, 2.12f, .8f, Gold);
             Arc(5.5f, .62f, 2.22f, Bronze);
             Disc(4.4f, 2, 2.34f, .22f, Graphite);
-        }
-        void Arrow(int sign)
-        {
-            Arc(16, 6.1f, 1.75f, Bronze, -105, 210, 2.1f);
-            Arc(16, 5.2f, 2.3f, Orange, -105, 210);
-            Arc(16, 2.1f, 2.54f, White, -97, 194);
-            float a = sign * 101 * Deg2Rad;
-            var forward = Vector2.Perpendicular(Board.Direction(a)) * sign;
-            for (int j = 0; j < 9; j++)
-            {
-                Vector2 p = Board.Direction(a) * 16 + forward * (j - 1);
-                Bar(p.x,p.y,13 - 1.38f*j,1.5f,2.6f,Orange,101*sign);
-            }
-            for (int side = -1; side <= 1; side += 2)
-            {
-                Vector2 p = Board.Direction(a) * (16 + side * 1.65f);
-                Bar(p.x,p.y,6.2f,2.2f,2.88f,White,sign * (101 - side * 45));
-            }
-            for (int j = -3; j <= 3; j++)
-            {
-                var p = Board.Direction(j * .52f) * 10.3f;
-                Bar(p.x,p.y,2.4f,1.4f,1.2f,Brass,j*30);
-            }
         }
         void LockRing()
         {
@@ -189,8 +166,6 @@ namespace RotateCarve
                     Bar(13,-3,4,7,3.12f,Brass); Bar(7,-2,3,5,3.14f,Gold);
                     Arc(6.25f,4.8f,3.6f,Gold,0,360,3.5f,-9);
                     Arc(6.6f,.78f,3.7f,Light,0,360,.55f,-9); break;
-                case Fixture.Clockwise: Arrow(-1); break;
-                case Fixture.Counter: Arrow(1); break;
                 case Fixture.Ring: LockRing(); break;
                 case Fixture.Positive: Magnet(true); break;
                 case Fixture.Negative: Magnet(false); break;
