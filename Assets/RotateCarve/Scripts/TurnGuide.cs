@@ -8,22 +8,73 @@ namespace RotateCarve
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class TurnGuide : MaskableGraphic
     {
+        internal System.Func<Vector2, Vector2> Project;
+        internal RawImage Hand;
         Board.Arm arm;
         float start;
-        public void Bind(Board.Arm target)
+        const float Transfer = .34f;
+        Vector2 from;
+        float fromAngle;
+
+        internal void Bind(Board board)
         {
-            arm = target;
+            int id = board.IsPrototype ? -1 : Campaign.GuideArm(board.Level);
+            enabled = id >= 0;
+            Hand.enabled = enabled && board.Level == 0 && Hand.texture;
+            arm = enabled ? board.Arms[id] : null;
             start = Time.unscaledTime;
             SetVerticesDirty();
         }
-        void Update() => SetVerticesDirty();
+
+        internal void Refresh(Board board)
+        {
+            if (!Hand.enabled)
+            {
+                if (board.Progress > 0) enabled = false;
+                return;
+            }
+
+            // Follow the untouched cutter as soon as a turn starts, in either order.
+            foreach (var next in board.Arms)
+            {
+                if (next.Moving || next.Done) continue;
+                if (arm != next)
+                {
+                    from = Hand.rectTransform.anchoredPosition;
+                    fromAngle = Hand.rectTransform.localEulerAngles.z;
+                    arm = next;
+                    start = Time.unscaledTime + Transfer;
+                }
+                return;
+            }
+            Hand.enabled = enabled = false;
+        }
+
+        Vector2 Grip => arm.Origin + Board.Direction(arm.Angle) * (arm.Radius - WiperMesh.GripInset);
+        float TapPhase => Repeat(Time.unscaledTime - start, 1.12f);
+
+        void LateUpdate()
+        {
+            SetVerticesDirty();
+            if (!Hand.enabled) return;
+            float phase = TapPhase;
+            float lift = 1 - SmoothStep(0, 1, (phase - .16f) / .21f)
+                           + SmoothStep(0, 1, (phase - .44f) / .31f);
+            float travel = SmoothStep(0, 1, 1 + (Time.unscaledTime - start) / Transfer);
+            float tilt = Grip.x > arm.Origin.x ? 22 : -16;
+            var hand = Hand.rectTransform;
+            hand.localRotation = Quaternion.Euler(0, 0, LerpAngle(fromAngle, tilt, travel));
+            hand.localScale = Vector3.one * Lerp(.88f, 1, lift);
+            Vector2 rest = Project(Grip) + new Vector2(Sign(tilt) * 5, -10) * lift;
+            hand.anchoredPosition = Vector2.Lerp(from, rest, travel) + Vector2.up * (24 * Sin(PI * travel));
+        }
 
         protected override void OnPopulateMesh(VertexHelper vh)
         {
             vh.Clear();
             if (arm == null) return;
             float t = Repeat((Time.unscaledTime - start) * .65f, 1);
-            void Vertex(Vector2 p, Color32 tint) => vh.AddVert(new Vector3(p.x, -p.y, 0), tint, Vector2.zero);
+            void Vertex(Vector2 p, Color32 tint) => vh.AddVert(Project(p), tint, Vector2.zero);
             void Dot(Vector2 p, float r, Color32 tint)
             {
                 int first = vh.currentVertCount;
@@ -37,7 +88,7 @@ namespace RotateCarve
             Color32 shadow = new(16, 55, 58, 205), light = new(255, 248, 209, 255);
             float reach = arm.Radius - WiperMesh.GripInset;
             Vector2 Point(float angle) => arm.Origin + Board.Direction(angle) * reach;
-            var grip = Point(arm.Angle);
+            var grip = Grip;
             void Ring(float radius, float width, Color32 tint)
             {
                 for (int j = 0; j <= 48; j++)
@@ -50,6 +101,20 @@ namespace RotateCarve
                     vh.AddTriangle(k - 2, k - 1, k);
                     vh.AddTriangle(k, k - 1, k + 1);
                 }
+            }
+            if (Hand.enabled)
+            {
+                if (Time.unscaledTime < start) return;
+                float pulse = Clamp01((TapPhase - .37f) / .49f);
+                float r = WiperMesh.GripRadius + 6;
+                Ring(r, 2.2f, shadow);
+                Ring(r, 1.1f, light);
+                if (pulse > 0 && pulse < 1)
+                {
+                    light.a = (byte)(255 * (1 - pulse));
+                    Ring(r + 18 * pulse, 1.9f - pulse, light);
+                }
+                return;
             }
             float radius = WiperMesh.GripRadius + 5 + 1.5f * Sin(t * Board.Tau);
             Ring(radius, 2.3f, shadow);

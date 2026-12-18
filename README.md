@@ -1,6 +1,6 @@
 # Rotate Carve · Sır Altı
 
-Unity 6000.4.0f1 ile yapılmış dört bölümlü kazıma bulmacası. Oyun C# ve Unity UI ile çalışır. Çalışırken internet bağlantısı gerekmez.
+Unity 6000.4.0f1 ile yapılmış 30 bölümlü çim kesme bulmacası. Oyun C# ve Unity UI ile çalışır. Çalışırken internet bağlantısı gerekmez.
 
 ## Çalıştırma
 
@@ -8,11 +8,13 @@ Unity 6000.4.0f1 ile yapılmış dört bölümlü kazıma bulmacası. Oyun C# ve
 2. Unity Hub üzerinden bu klasörü açın. Başlangıç sahnesi [RotateCarve.unity](Assets/RotateCarve/RotateCarve.unity).
 3. Game görünümünde dikey bir en boy oranı seçip Play'e basın. Arayüz ve oyun alanı sahne çalıştığında oluşturulur.
 
-Fareyle veya parmakla kazıyıcıyı sabit vida çevresinde döndürün. Boşluk tuşu bir sonraki kazıyıcıyı seçer, sağ ve sol oklar hareket ettirir. Aynı bölgeden tekrar geçmek dereceyi artırmaz. İpucu, önce başka bir kazıyıcıyı oynatmanız gerekiyorsa yönü ve açıyı gösterir.
+Kesicinin koluna ya da bıçağına dokunun veya fareyle tıklayın. Beklerken uçtaki bıçaklar çimi kesmeden yavaşça döner. İlk dokunuş bıçakları hızlandırır ve kolu saat yönünde çalıştırır. Kendi dairesindeki son çim biçildiği anda kesici kaybolur. Diğer kesiciler bu alanı tamamen biçerse hiç dokunmadığınız kesici de otomatik olarak kaybolur. Çim varken bir engele çarparsa geri sekip durur. Aynı kesiciye tekrar dokunarak ters yönde çalıştırabilirsiniz. Her çarpışmadan sonra yön değişir. Hareket sırasında aynı kesiciye dokunmak dönüşü kesmez. Aynı yerden geçmek kesilen çim miktarını artırmaz.
 
-İkinci ve üçüncü tabloda zincirin bir ucu üst kazıyıcının vidasına, diğer ucu alt kazıyıcının ucuna yakın takılıdır. Zincir gerildiğinde bağlantıları uzaklaştıran hareket durur. Alt kazıyıcıyı çevirerek üsttekine tam tur için yer açın. Bağlı kazıyıcılardan biri turunu tamamlayınca halkalar kopup düşer. Diğer kazıyıcıların turu zinciri etkilemez.
+Birden fazla kesiciyi aynı anda çalıştırabilirsiniz. Her kesicinin yönü bağımsızdır. İlk bölümde her iki kesiciyi de dokunarak başlatırsınız. İkinci bölümden itibaren son kesici kendiliğinden çalışır ve alanındaki son çimi biçince kaybolur. İki hareketli kesici çarpışırsa ikisi de yön değiştirir. Klavyede Boşluk sonraki kesiciyi seçer, Enter veya ok tuşlarından biri dönüşü başlatır.
 
-**4. bölümde buzu denemek için** üstteki 4 düğmesine basın. Sağ üstteki buzlu kazıyıcının üzerindeki 1, buzu kırmak için bir tam tur gerektiğini gösterir. Sol üstteki kazıyıcıyı 360° döndürün. Buz parçalandığında sağ üstteki kazıyıcıyı çevirebilirsiniz. Baştan düğmesi buzu geri getirir.
+İki kesici en fazla 1 saniye arayla alanlarını tamamlarsa **Combo x2** başlar. Kombo yazısı alanını tamamlayan kesicinin merkezinden yukarı süzülerek kaybolur. Tamamlanan her yeni kesici bu süreyi yeniler ve çarpanı bir artırır. Aynı vidaya bağlı bıçaklar tek kesici sayılır. Çarpışma puan kazandırmaz. Kombo yükseldikçe sesler tizleşir, daha fazla çim havalanır ve kamera kısa süreliğine yakınlaşır.
+
+Buzlu kesiciyi açmak için üzerinde yazan sayıda grubu tamamlayın. Zincir gerilirse diğer bağlı kola dokunarak yol açın. Bağlı kollardan biri alanını tamamladığında zincir kopar. Duraklatma menüsünden **İpucu** ile sıradaki kesiciyi görebilir, yol tamamen kapanırsa **Baştan** ile bölümü sıfırlayabilirsiniz.
 
 ## 3D modelleri ayarlama
 
@@ -22,21 +24,24 @@ Fareyle veya parmakla kazıyıcıyı sabit vida çevresinde döndürün. Boşluk
 
 ## Proje düzeni
 
-- [Board.cs](Assets/RotateCarve/Scripts/Board.cs) bölüm verilerini, çarpışmaları, ilerlemeyi ve ipuçlarını yönetir. Ölçüler 320 × 320 alanda tanımlıdır.
+- [Board.cs](Assets/RotateCarve/Scripts/Board.cs) dönüşü, çarpışmaları, ilerlemeyi ve ipuçlarını yönetir. [Campaign.cs](Assets/RotateCarve/Scripts/Campaign.cs) bölüm yerleşimlerini 320 × 720 alanda tanımlar.
 - [RotateCarveGame.cs](Assets/RotateCarve/Scripts/RotateCarveGame.cs) arayüzü, girişleri ve geçişleri bağlar.
-- [WiperMesh.cs](Assets/RotateCarve/Scripts/WiperMesh.cs) çift taraflı metal kazıyıcıları bölümdeki yarıçaplara göre üretir. İki uzun kenar da boyaya doğru eğimlidir. [ChainMesh.cs](Assets/RotateCarve/Scripts/ChainMesh.cs) hareketli bağlantılar arasında metal halkaların salınımını ve kopuşunu çizer. Zincirin uzunluk sınırını `Board.Tether` hesaplar.
+- [WiperMesh.cs](Assets/RotateCarve/Scripts/WiperMesh.cs) kesici kolları ve döner bıçakları bölümdeki yarıçaplara göre üretir. `GrassHeightScale` uzun çimin boyunu, `KnifeHeight` bıçakların çime ne kadar gömüldüğünü ayarlar. [ChainMesh.cs](Assets/RotateCarve/Scripts/ChainMesh.cs) hareketli bağlantılar arasında metal halkaların salınımını ve kopuşunu çizer. Zincirin uzunluk sınırını `Board.Tether` hesaplar.
 - [IceShell.cs](Assets/RotateCarve/Scripts/IceShell.cs) buz kabuğunu çokgenlere ayırır. [Ice.shader](Assets/RotateCarve/Ice.shader) yarı saydam yüzeyleri ve kırılma parlamasını çizer. Kilit ve açılma koşulu `Board` içindedir.
-- [PaintCurls.cs](Assets/RotateCarve/Scripts/PaintCurls.cs) yeni kazınan boyayı hareket yönündeki kenarda kıvırır. Kazıma sürerken rulolar biriken boyaya ve geçen süreye göre tek tek kopup dönerek düşer. Boşalan yerde kısa bir aradan sonra yeni bir rulo büyür. Hareket durduğunda veya yön değiştiğinde kalan parçalar da düşer. [PaintCurl.shader](Assets/RotateCarve/PaintCurl.shader) kıvrımlara tahtanın boya dokusunu uygular. Aynı yerden geri geçmek yeni kıvrım oluşturmaz.
-- [WiperView.cs](Assets/RotateCarve/Scripts/WiperView.cs) 3D modelleri boya ve çerçeve arasına çizer. [Wiper.shader](Assets/RotateCarve/Wiper.shader) yüzeyleri ve temas gölgesini işler. Play modunda modelleri **Rotate Carve → 3D Wipers** altında inceleyebilirsiniz.
-- [PaintMask.cs](Assets/RotateCarve/Scripts/PaintMask.cs) ve [Paint.shader](Assets/RotateCarve/Paint.shader) kazınan boyayı ve kırık kenarları işler. [Chips.cs](Assets/RotateCarve/Scripts/Chips.cs) döküntüleri, [CarveSound.cs](Assets/RotateCarve/Scripts/CarveSound.cs) sesleri üretir.
-- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş, zincir gerilimi, kopma, buz kilidi ve dört çözüm yolunu kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
+- [Chips.cs](Assets/RotateCarve/Scripts/Chips.cs) biçilen sapın rengini alıp parçaları bıçak yüksekliğinden savurur. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) çimlerin kesicinin önünde yatmasını ve arkasında toparlanmasını hem Minions Art ile hem de alternatif çizim yönteminde yönetir.
+- [WiperView.cs](Assets/RotateCarve/Scripts/WiperView.cs) kesicileri çimlerle aynı kamerada çizer. Uzun çimler gövdenin alt yarısını örter, kesimle birlikte metal kenarlar görünür. [Wiper.shader](Assets/RotateCarve/Wiper.shader) yüzeyleri ve temas gölgesini işler. Play modunda modelleri **Rotate Carve → 3D Wipers** altında inceleyebilirsiniz.
+- [PaintMask.cs](Assets/RotateCarve/Scripts/PaintMask.cs) bıçakların fiziksel olarak biçtiği alanı tutar. Renk sınırları kesicilerin hareketini veya tamamlanma koşullarını etkilemez.
+- [GrassField.cs](Assets/RotateCarve/Scripts/GrassField.cs) her çim sapının bıçak düzlemiyle kesiştiği noktayı kesim maskesine yansıtır. Bu sayede perspektif kamerada kesilen alan bıçakla aynı hizada kalır. Oyuncunun bıçakları her sapı kendi boyuna orantılı olarak kısaltır. Kısa çim daha koyudur ve uzun çimler sınırda gölge bırakır. Bölüm sonunda uzun kesici hem tavşanın üzerindeki hem de çevresindeki çimi aynı kısa boya indirir.
+- Unity menüsünden **Rotate Carve → Check puzzles** ile çarpışma, geri dönüş, zincir gerilimi, kopma, buz kilidi, kombo zamanlaması ve 30 bölümün dokunma sıralarını kontrol edin. Başarı halinde Console'da `ROTATE_CARVE: Board checks passed` görünür.
 
-## Tablolar
+## Arşivdeki görseller
 
-Prototiple aynı kamu malı eserler kullanılır. Görsel kaynakları Wikimedia Commons'tadır.
+Tüm bölümlerde `Lawn Motif` alanındaki [tavşan görseli](Assets/RotateCarve/Art/Archive/GrassMotifs/Bunny.png) çimlere renk verir. Çevredeki çim yeşil kalır. [GrassPalette.cginc](Assets/RotateCarve/GrassPalette.cginc) uzun çimlerde görselin renklerini tutamlara ortalama %25 oranında dağıtır ve yüz ayrıntılarını yumuşatır. Döner bıçakların biçtiği çimlerde renklerin katkısı %38'e çıkar. Kısa çimlerin dokusu tavşanın üzerinde de görünür.
+
+**İlk üç bölümde kesim denemesi** `Board.CutTrial` yalnızca 1–3. bölümlerde açıktır. Bu bölümlerde kesici kolu engel yoksa bir turu yaklaşık 1,80 saniyede tamamlar ve daha yoğun çim parçaları savurur. İlk kesimden sonra her sapın başlangıç boyunun %42’si kalır. Bölüm sonu kesicisi geçtikçe koyu zemin tonu korunur, tavşanın renk katkısı %56’ya çıkar ve sıcak tonları belirginleşir. 4–30. bölümlerde tam tur yaklaşık 1,53 saniye sürer. İlk kesim çimi yarı boya indirir ve son biçim görsel katkısını %84’e çıkarır. Prototipler deneme kapsamı dışındadır.
+
+ Prototipteki kamu malı tabloların kaynakları Wikimedia Commons'tadır.
 
 1. Vincent van Gogh, [Yıldızlı Gece](https://commons.wikimedia.org/wiki/File:Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg)
 2. Johannes Vermeer, [İnci Küpeli Kız](https://commons.wikimedia.org/wiki/File:Johannes_Vermeer_-_Girl_with_a_Pearl_Earring_-_670_-_Mauritshuis.jpg)
 3. Gustav Klimt, [Öpücük](https://commons.wikimedia.org/wiki/File:Klimt_-_The_Kiss.jpg)
-
-4. Buz testi için Yıldızlı Gece yeniden kullanılır.

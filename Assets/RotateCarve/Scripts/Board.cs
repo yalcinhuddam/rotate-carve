@@ -9,6 +9,8 @@ namespace RotateCarve
     public sealed partial class Board
     {
         public const float Tau = 2 * PI, Hub = 8.5f, Rail = 5.5f, ChainRadius = 4;
+        internal enum Motion { Idle, Forward, Reverse, Rebound }
+
         public sealed class Arm
         {
             public Vector2 Origin { get; internal set; }
@@ -16,10 +18,18 @@ namespace RotateCarve
             public readonly int Blades, TurnSign;
             // Equally spaced blades share one unwrapped angle. One pitch clears the disc.
             public readonly float Radius, Pitch;
+            public float CutRadius => Radius + Rail;
             public float Angle, Low, High;
+            internal Motion motion;
+            internal bool stoppedByImpact;
+            internal float start, elapsed, rebound, peak;
+            public bool Moving => motion != Motion.Idle;
+            public bool Recoiling => motion == Motion.Rebound;
+            public bool ReverseNext { get; internal set; }
+            public float ImpactAt { get; internal set; } = float.NegativeInfinity;
             public bool Done;
             public float Removed;
-            public float Extent => Done ? Pitch : High - Low;
+            public float Extent => Done ? Pitch : Min(Pitch, High - Low);
             public float Progress => Extent / Pitch;
             public Arm(int x, int y, int radius, int degrees, int blades = 1, int turnSign = 0)
             {
@@ -41,6 +51,8 @@ namespace RotateCarve
         // Legacy fixture rules use their own index, never the campaign level number.
         public int PrototypeIndex { get; } = -1;
         public bool IsPrototype => PrototypeIndex >= 0;
+        // One switch for the slower sweep, denser clippings and dark finish.
+        internal bool CutTrial => !IsPrototype && Level < 3;
         public int PlayHeight => IsPrototype ? Width : Height;
         public readonly Arm[] Arms;
         public readonly int IceIndex = -1;
@@ -49,8 +61,8 @@ namespace RotateCarve
         public bool Frozen => IceRemaining > 0;
         public float IceBrokenAt { get; private set; } = float.PositiveInfinity;
         public bool CanMove(int id) => !Arms[id].Done && !(Frozen && id == IceIndex) && !(Locked && id == 1);
-        public string IceHint => IceRemaining == 1 ? "Buzu kırmak için bir kazıyıcı daha bitir." :
-            $"Buzu kırmak için {IceRemaining} kazıyıcı daha bitir.";
+        public string IceHint => IceRemaining == 1 ? "Buzu kırmak için bir bıçak daha bitir." :
+            $"Buzu kırmak için {IceRemaining} bıçak daha bitir.";
         // The short attachment turns with the first arm, the long one with the second.
         // Gameplay uses the straight-line limit, independent of the visual simulation.
         public sealed class Tether
@@ -84,6 +96,10 @@ namespace RotateCarve
         public bool Chained => Chain != null && Chain.Attached;
         public bool Won => Cleared == Arms.Length;
         public int Cleared { get; private set; }
+        public const float ComboWindow = 1f;
+        public int ComboCount { get; private set; }
+        bool lastCutterStarted;
+        float lastFinishAt = float.NegativeInfinity;
         public int Selected, Meter;
         public float CompletedAt;
         public string Message;
@@ -93,7 +109,9 @@ namespace RotateCarve
         public event Action<Arm, float, float> Carved;
         public event Action<Arm, float, float> RailStroke;
         public event Action<int, int, float> Impact;
-        public event Action<bool> Finished;
+        public event Action<Arm> Finished;
+        public Func<Arm, bool> IsAreaCleared { private get; set; }
+        public event Action ToothClick;
         readonly Dictionary<(int, int), Vector2> contacts = new();
         float lastThud = -1;
 
@@ -116,18 +134,18 @@ namespace RotateCarve
             {
                 case 0:
                     Arms = new Arm[] { new(85, 94, 77, 118), new(235, 91, 76, 175), new(89, 232, 79, 176), new(228, 230, 82, 210) };
-                    Message = "Kazıyıcıyı ucundan tutup vida etrafında döndür. Tam turda kaybolur.";
+                    Message = "Kesiciye dokun. Tam tur atınca kaybolur.";
                     return;
                 case 1:
                     Arms = new Arm[] { new(100, 135, 83, 160), new(83, 235, 71, 226), new(222, 88, 78, 39), new(215, 229, 81, 148) };
                     Chain = new Tether(Arms[0], Arms[1], 126);
-                    Message = "Zinciri gevşet. Bağlı kazıyıcılardan biri tam tur atınca zincir kopar.";
+                    Message = "Zinciri gevşet. Bağlı bıçaklardan biri tam tur atınca zincir kopar.";
                     break;
                 case 2:
                     Arms = new Arm[] { new(77,81,68,140), new(164,65,56,114), new(246,94,65,199),
                         new(78,220,69,139), new(171,248,64,159), new(243,198,67,236) };
                     Chain = new Tether(Arms[2], Arms[5], 108);
-                    Message = "Sağdaki zinciri gevşetip bağlı kazıyıcılardan biriyle tam tur at.";
+                    Message = "Sağdaki zinciri gevşetip bağlı bıçaklardan biriyle tam tur at.";
                     break;
                 case 3:
                     Arms = new Arm[] { new(80,82,72,142), new(233,91,69,-47), new(173,151,69,32),
@@ -249,13 +267,136 @@ namespace RotateCarve
             return -3;
         }
 
-        public void Move(int id, float delta, float now)
+        public bool InMotion
+        {
+            get
+            {
+                foreach (var arm in Arms) if (arm.Moving) return true;
+                return false;
+            }
+        }
+
+        public bool Tap(int id)
+        {
+            if (Won || id < 0 || id >= Arms.Length || !CanMove(id)) return false;
+            var arm = Arms[id];
+            if (arm.Moving || Coupled(id) && Arms[1 - id].Moving) return false;
+            Selected = Meter = id;
+            arm.stoppedByImpact = false;
+            arm.motion = arm.ReverseNext ? Motion.Reverse : Motion.Forward;
+            arm.start = arm.Angle;
+            arm.elapsed = 0;
+            Hit = -3;
+            for (int j = 0; j < Arms.Length; j++)
+                contacts.Remove((Min(id, j), Max(id, j)));
+            return true;
+        }
+
+        static float RecoilDistance(Arm arm, float travel) =>
+            Min(travel * .84f, Clamp(17f / arm.Radius, .12f, .25f));
+
+        static void Rebound(Arm arm)
+        {
+            if (!arm.Moving || arm.Recoiling) return;
+            arm.ReverseNext = arm.motion == Motion.Forward;
+            float travel = arm.Angle - arm.start;
+            arm.rebound = Sign(travel) * RecoilDistance(arm, Abs(travel));
+            // Exaggerate the initial kick, but stay inside the arc already swept.
+            arm.peak = Sign(travel) * Min(Abs(travel), Abs(arm.rebound) * 1.55f);
+            arm.start = arm.Angle;
+            arm.elapsed = 0;
+            arm.motion = Motion.Rebound;
+            arm.stoppedByImpact = true;
+        }
+
+        public void AdvanceTurn(float dt, float now)
+        {
+            if (dt <= 0) return;
+            int active = 0;
+            foreach (var arm in Arms) if (arm.Moving) active++;
+            if (active == 0) return;
+
+            // Interleave moving arms, including their rebounds, so each sees the
+            // others' current positions even when the frame rate drops.
+            int steps = active > 1 ? CeilToInt(dt * 120) : 1;
+            for (int step = 0; step < steps; step++)
+                for (int id = 0; id < Arms.Length; id++)
+                    if (Arms[id].Moving) AdvanceArm(id, dt / steps, now);
+
+            // Neighbours can clear a cutter that has never moved. Finishing one
+            // may fill a shared edge or thaw a cutter we already checked.
+            int before;
+            do
+            {
+                before = Cleared;
+                for (int id = 0; id < Arms.Length; id++)
+                {
+                    if (!CanMove(id) || (Coupled(id) && Arms[1 - id].Moving)) continue;
+                    if (GroupCleared(id)) Finish(id, now);
+                }
+            } while (Cleared != before && !Won);
+
+            // The first campaign level teaches the player to tap both cutters.
+            if (Level == 0 && !IsPrototype) return;
+
+            // Wait for shared cuts and any recoil to settle. Use the normal
+            // turn direction and never retry endlessly against a fixed obstacle.
+            if (!lastCutterStarted && Cleared == Arms.Length - 1 && !InMotion)
+            {
+                lastCutterStarted = Tap(NextAvailable(Selected));
+                if (lastCutterStarted) Message = "Son kesici kalan çimleri biçiyor.";
+            }
+        }
+
+        bool GroupCleared(int id) =>
+            AreaCleared(Arms[id]) && (!Coupled(id) || AreaCleared(Arms[1 - id]));
+
+        bool AreaCleared(Arm arm) =>
+            arm.Extent >= arm.Pitch - .00001f || IsAreaCleared?.Invoke(arm) == true;
+
+        void AdvanceArm(int id, float dt, float now)
+        {
+            Arm arm = Arms[id];
+            arm.elapsed += dt;
+            if (arm.Recoiling)
+            {
+                const float kick = .13f, settle = .21f;
+                float x = 1 - Clamp01(arm.elapsed / kick);
+                float offset = arm.elapsed < kick ? arm.peak * (1 - x * x)
+                    : SmoothStep(arm.peak, arm.rebound, (arm.elapsed - kick) / settle);
+                float delta = arm.start - offset - arm.Angle;
+                if (Sweep(id, delta, now, rebound: true) != -3 || arm.elapsed >= kick + settle)
+                    arm.motion = Motion.Idle;
+                return;
+            }
+
+            const float ramp = .11f;
+            float speed = CutTrial ? 3.6f : 4.25f;
+            float t = arm.elapsed;
+            float distance = speed * (t < ramp ? .5f * t * t / ramp : t - .5f * ramp);
+            bool reverse = arm.motion == Motion.Reverse;
+            float target = arm.start + (reverse ? -1 : 1) * Min(distance, Tau);
+            float before = arm.Angle;
+            int obstacle = Sweep(id, target - arm.Angle, now);
+            if ((Ratchet(id) != 0 || Coupled(id)) && FloorToInt(before * 2.5f) != FloorToInt(arm.Angle * 2.5f))
+                ToothClick?.Invoke();
+            if (!arm.Done && obstacle != -3)
+            {
+                Rebound(arm);
+                if (obstacle >= 0) Rebound(Arms[obstacle]);
+            }
+        }
+
+        public void Move(int id, float delta, float now) => Sweep(id, delta, now);
+
+        int Sweep(int id, float delta, float now, bool rebound = false)
         {
             Arm t = Arms[id];
-            if (Won || !CanMove(id) || Abs(delta) < 1e-7f) return;
+            if (Won || !CanMove(id) || Abs(delta) < 1e-7f) return -3;
             float from = t.Angle;
-            float target = delta > 0 ? Min(t.Low + t.Pitch, from + delta) : Max(t.High - t.Pitch, from + delta);
-            int steps = Max(1, CeilToInt(Abs(target - from) * (t.Radius + Rail) / .55f));
+            // Stop exactly at the last unswept angle, including on a return pass.
+            float target = Clamp(from + delta, t.High - t.Pitch, t.Low + t.Pitch);
+            int steps = Max(1, CeilToInt(Abs(target - from) * t.CutRadius / .55f));
             bool wasOpen = GateOpen;
             int obstacle = -3;
             Vector2 point = default;
@@ -272,7 +413,7 @@ namespace RotateCarve
                         if (Blocked(id, mid, out _) == -3) lo = mid; else hi = mid;
                     }
                     t.Angle = lo;
-                    if (obstacle == -1)
+                    if (!rebound && obstacle == -1)
                     {
                         Taut = Chain.Limits(t, a) ? Chain : SecondChain;
                         point = t == Taut.A ? Taut.Start : Taut.End;
@@ -280,6 +421,7 @@ namespace RotateCarve
                     break;
                 }
                 t.Angle = a;
+                if (rebound) continue;
                 if (Locked && !Flying && TouchesKey(t)) KeyAt = now;
                 // Once the trailing edge clears the gate it must stop the next
                 // crossing, even during a single fast, nearly full-circle move.
@@ -288,6 +430,11 @@ namespace RotateCarve
                     GateOpen = false;
                     GateAt = now;
                 }
+            }
+            if (rebound)
+            {
+                if (Coupled(id)) Arms[1 - id].Angle = -t.Angle;
+                return obstacle;
             }
             for (int j = 0; j < Arms.Length; j++)
             {
@@ -310,57 +457,75 @@ namespace RotateCarve
             AfterTurn(id, now);
             bool snapped = PrototypeIndex == 9 && !wasOpen && GateOpen;
             if (snapped) obstacle = -3;
-            Selected = Meter = id;
+            if (!t.Moving) Selected = Meter = id;
 
-            if (t.Extent >= t.Pitch - .00001f)
+            // When the last grass and a contact fall in one frame, clearing wins.
+            if (t.Extent >= t.Pitch - .00001f || (obstacle != -3 && t.Moving && GroupCleared(id)))
             {
-                bool wasFrozen = Frozen;
-                bool freed = Chained && Chain.Release(t, now);
-                if (SecondChain != null) freed |= SecondChain.Release(t, now);
-                Remove(t, now);
-                if (pair != null) Remove(pair, now);
-                bool brokeIce = wasFrozen && !Frozen;
-                if (brokeIce) IceBrokenAt = now;
-                if (PrototypeIndex == 5 && id == 1) ButtonDown = GateOpen = false;
-                Hit = -3;
-                if (Won) CompletedAt = now;
-                else
-                {
-                    Selected = brokeIce ? IceIndex : NextAvailable(Arms.Length - 1);
-                    Message = brokeIce ? "Buz kırıldı! Donan kol artık serbest." :
-                        Frozen ? IceHint :
-                        freed && SecondChain != null ? "İki zincir de koptu! Kalan kollar serbest." :
-                        freed ? "Tam tur! Zincir koptu." : "Tamamlandı! Sıradaki kazıyıcıyı seç.";
-                }
-                Finished?.Invoke(Won);
+                if (!t.Moving) Hit = -3;
+                Finish(id, now);
             }
             else if (obstacle != -3)
             {
+                Contact = point;
+                t.ImpactAt = now;
                 if (obstacle >= 0)
                 {
+                    Arms[obstacle].ImpactAt = now;
                     int a = Min(id, obstacle), b = Max(id, obstacle);
                     if (contacts.TryAdd((a, b), new(Arms[a].Angle, Arms[b].Angle))) Impact?.Invoke(id, obstacle, delta);
                 }
-                else if (Hit != obstacle || now - lastThud > .34f)
+                else if (Owner != id || Hit != obstacle || now - lastThud > .34f)
                 {
                     Impact?.Invoke(id, obstacle, delta); lastThud = now;
                 }
-                Hit = obstacle; Owner = id; Contact = point; HitAt = now;
-                Message = Hit == -4 ? DirectionHint(id) : Hit <= -4 ? Instruction : Frozen && Hit == IceIndex ? IceHint :
-                    Hit == -1 ? "Zincir gerildi. Diğer bağlı kazıyıcıyı yaklaştır." :
-                    Hit == -2 ? "Çerçeveye dayandın." : "Temas! Diğer kazıyıcıyı geri çekip geçidi aç.";
+                Hit = obstacle; Owner = id; HitAt = now;
+                Message = Hit == -4 ? DirectionHint : Hit <= -4 ? Instruction : Frozen && Hit == IceIndex ? IceHint :
+                    Hit == -1 ? "Zincir gerildi. Diğer bağlı bıçağı yaklaştır." :
+                    Hit == -2 ? "Çerçeveye dayandın." : "Çim kaldıysa tekrar dokun. Ters yönde döner.";
             }
-            else
+            else if (!t.Moving || IsPrototype)
             {
                 Hit = -3;
-                Message = fresh ? "Bitirmek için " + Max(1, CeilToInt((t.Pitch - t.Extent) * Rad2Deg - .002f)) + "° kaldı." : "Bu kısım temiz. Kalan boyayı kazı.";
+                Message = fresh ? "Bitirmek için " + Max(1, CeilToInt((t.Pitch - t.Extent) * Rad2Deg - .002f)) + "° kaldı." : "Bu kısım temiz. Kalan çimleri biç.";
             }
             if (snapped) Message = Instruction;
             if (!Won && NeedsGuidance && (Hit < 0 || PrototypeIndex == 5)) Message = Instruction;
+            return obstacle;
+        }
+
+        void Finish(int id, float now)
+        {
+            Arm t = Arms[id];
+            Arm pair = Coupled(id) ? Arms[1 - id] : null;
+            bool wasFrozen = Frozen;
+            bool freed = Chained && Chain.Release(t, now);
+            if (SecondChain != null) freed |= SecondChain.Release(t, now);
+            if (Owner == id || Hit == id) Hit = -3;
+            Remove(t, now);
+            if (pair != null) Remove(pair, now);
+            bool brokeIce = wasFrozen && !Frozen;
+            if (brokeIce) IceBrokenAt = now;
+            if (PrototypeIndex == 5 && id == 1) ButtonDown = GateOpen = false;
+            if (Won) CompletedAt = now;
+            else
+            {
+                if (brokeIce) Selected = IceIndex;
+                else if (Arms[Selected].Done) Selected = NextAvailable(Arms.Length - 1);
+                Message = brokeIce ? "Buz kırıldı! Donan kol artık serbest." :
+                    Frozen ? IceHint :
+                    freed && SecondChain != null ? "İki zincir de koptu! Kalan kollar serbest." :
+                    freed ? "Zincir koptu." : "Tamamlandı! Sıradaki bıçağı seç.";
+            }
+            // One completed cutter group scores once, regardless of blade count.
+            ComboCount = now <= lastFinishAt + ComboWindow ? ComboCount + 1 : 1;
+            lastFinishAt = now;
+            Finished?.Invoke(t);
         }
 
         void Remove(Arm arm, float now)
         {
+            arm.motion = Motion.Idle;
             arm.Done = true;
             arm.Removed = now;
             Cleared++;
@@ -369,59 +534,60 @@ namespace RotateCarve
         bool Record(Arm arm, float delta)
         {
             float old = arm.Extent, edge = delta > 0 ? arm.High : arm.Low;
-            arm.Low = Min(arm.Low, arm.Angle);
-            arm.High = Max(arm.High, arm.Angle);
+            // Each blade can only uncover one pitch of fresh grass.
+            if (old >= arm.Pitch - .00001f) return false;
+            float angle = Clamp(arm.Angle, arm.High - arm.Pitch, arm.Low + arm.Pitch);
+            arm.Low = Min(arm.Low, angle);
+            arm.High = Max(arm.High, angle);
             if (arm.Extent <= old) return false;
-            Carved?.Invoke(arm, edge, arm.Angle);
+            Carved?.Invoke(arm, edge, angle);
             return true;
         }
 
-        bool Clear(int id, float amount)
+        // Predict a tap without changing cut progress or emitting effects.
+        float TapStop(int id)
         {
-            var t = Arms[id];
-            int n = CeilToInt(Abs(amount) * (t.Radius + Rail) / .65f);
-            for (int j = 1; j <= n; j++) if (Blocked(id, t.Angle + amount * j / n, out _) != -3) return false;
-            return true;
+            Arm t = Arms[id];
+            float end = t.ReverseNext ? t.High - t.Pitch : t.Low + t.Pitch;
+            int steps = CeilToInt(Abs(end - t.Angle) * t.CutRadius / .55f);
+            for (int j = 1; j <= steps; j++)
+                if (Blocked(id, Lerp(t.Angle, end, (float)j / steps), out _) != -3)
+                    return Lerp(t.Angle, end, (float)(j - 1) / steps);
+            return float.PositiveInfinity;
         }
+
         public void Hint()
         {
-            if (Won) return;
-            if (Guide()) return;
-            var live = new List<int>();
-            for (int i = 0; i < Arms.Length; i++) if (CanMove(i)) live.Add(i);
-            live.Sort((a, b) => Arms[a].Progress == Arms[b].Progress ? a.CompareTo(b) : Arms[b].Progress.CompareTo(Arms[a].Progress));
-            foreach (int i in live)
+            if (Won || InMotion || Guide()) return;
+            int best = -1;
+            float longest = 1;
+            var openings = IsPrototype ? System.Array.Empty<int>() : Campaign.OpeningTaps(Level);
+            int priority = openings.Length;
+            for (int i = 0; i < Arms.Length; i++)
             {
+                if (!CanMove(i)) continue;
                 Arm t = Arms[i];
-                float a = t.Low + t.Pitch - t.Angle, b = t.High - t.Pitch - t.Angle;
-                if (Abs(a) > Abs(b)) (a, b) = (b, a);
-                foreach (float d in new[] { a, b }) if (Clear(i, d))
-                    {
-                        Selected = Meter = i;
-                        Message = "Işıklı kazıyıcıyı " + (d > 0 ? "saat yönünde" : "saat yönünün tersine") + " döndür.";
-                        return;
-                    }
-            }
-            foreach (int i in live) foreach (int sign in new[] { 1, -1 })
+                float stop = TapStop(i);
+                if (float.IsPositiveInfinity(stop)) { best = i; break; }
+                float travel = Abs(stop - t.Angle);
+                if (travel < .0001f) continue;
+                float net = (travel - RecoilDistance(t, travel)) * t.Radius;
+                int rank = System.Array.IndexOf(openings, i + 1);
+                // Try the next opening before sending a blocked cutter back.
+                if (rank < 0 || t.ReverseNext) rank = openings.Length;
+                if (rank < priority || rank == priority && net > longest)
                 {
-                    var t = Arms[i]; float start = t.Angle;
-                    for (int j = 1; j <= 24; j++)
-                    {
-                        float step = sign * 5 * Deg2Rad;
-                        if (!Clear(i, step)) break;
-                        t.Angle += step;
-                        foreach (int m in live)
-                        {
-                            var other = Arms[m];
-                            if (m == i || !(Clear(m, other.Low + other.Pitch - other.Angle) || Clear(m, other.High - other.Pitch - other.Angle))) continue;
-                            t.Angle = start; Selected = Meter = i;
-                            Message = "Işıklı kazıyıcıyı " + (sign > 0 ? "saat yönünde" : "ters yönde") + " " + (j * 5) + "° çevir. Sonra yeniden ipucu al.";
-                            return;
-                        }
-                    }
-                    t.Angle = start;
+                    best = i;
+                    longest = net;
+                    priority = rank;
                 }
-            Message = !IsPrototype && Frozen ? Campaign.Get(Level).Prompt : "Bir kazıyıcıyı geri çekip diğerine yol aç.";
+            }
+            if (best >= 0)
+            {
+                Selected = Meter = best;
+                Message = Arms[best].ReverseNext ? "Işıklı kesiciye dokun. Saat yönünün tersine döner." : "Işıklı kesiciye dokun.";
+            }
+            else Message = "Yol kapalı. Menüden Baştan seçeneğine dokun.";
         }
     }
 }

@@ -125,9 +125,9 @@ namespace RotateCarve
                 case 7:
                     for (int i=0; i<b.Arms.Length; i++)
                     {
-                        if (b.Ratchet(i) == 0) continue;
                         var arm = b.Arms[i];
-                        Draw(b.Ratchet(i)>0 ? Fixture.Clockwise : Fixture.Counter,arm.Origin,
+                        if (!arm.ReverseNext && b.Ratchet(i) == 0) continue;
+                        Draw(arm.ReverseNext ? Fixture.Counter : Fixture.Clockwise,arm.Origin,
                             arm.Angle+PI,-.7f,Scale(arm,now));
                     }
                     break;

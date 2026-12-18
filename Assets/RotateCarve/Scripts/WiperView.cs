@@ -5,11 +5,12 @@ using static UnityEngine.Mathf;
 
 namespace RotateCarve
 {
-    // Render the 3D parts between the paint and debris layers of the Canvas.
+    // The cutters and ice share the grass depth buffer. Chains and puzzle
+    // indicators retain their own layer so they stay legible in dense grass.
     internal sealed class WiperView
     {
         const int ModelLayer = 1; // TransparentFX, excluded by the main camera.
-        readonly Transform root;
+        readonly Transform root, cutters;
         readonly Camera camera;
         readonly Material normal, selected, contact, silver;
         readonly Dictionary<(float radius, bool hub), Mesh> meshes = new();
@@ -17,44 +18,30 @@ namespace RotateCarve
         readonly ChainMesh[] links = new ChainMesh[2];
         readonly Part[] ropes = new Part[2];
         readonly MechanismView mechanisms;
-        readonly List<PaintCurls> curls = new();
         readonly List<Part[]> models = new();
         readonly List<IceShell> ice = new();
-        readonly Shader curlShader;
-        readonly Texture paint;
-        readonly PaintMask mask;
         readonly Shader iceShader;
         Board current;
         public RenderTexture Texture { get; }
 
-        public WiperView(Transform parent, Shader shader, Shader curlShader, Shader iceShader, Texture paint, PaintMask mask)
+        public WiperView(Transform parent, Shader shader, Shader iceShader)
         {
-            this.mask = mask;
             this.iceShader = iceShader;
             root = new GameObject("3D Wipers").transform;
             root.SetParent(parent, false);
-            camera = new GameObject("Wiper Camera").AddComponent<Camera>();
+            cutters = new GameObject("Cutters in grass").transform;
+            cutters.SetParent(root, false);
+            camera = new GameObject("Fixture Camera").AddComponent<Camera>();
             // In the Editor the Inspector can change meshes, materials and transforms
             // independently of the puzzle. Players only render when a part changes.
             camera.enabled = Application.isEditor;
             camera.transform.SetParent(root, false);
-            camera.orthographic = true;
+            camera.orthographic = false;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.clear;
             camera.cullingMask = 1 << ModelLayer;
             camera.allowHDR = false;
             camera.useOcclusionCulling = false;
-            camera.nearClipPlane = 1;
-            camera.farClipPlane = 250;
-
-            // A small tilt exposes the sides. Compensate Y foreshortening on the paint plane.
-            const float tilt = 11;
-            float foreshortening = Cos(tilt * Deg2Rad);
-            camera.transform.localRotation = Quaternion.Euler(-tilt, 0, 0);
-            camera.transform.localPosition = new Vector3(Board.Width * .5f, -Board.Height * .5f, 0)
-                - camera.transform.localRotation * Vector3.forward * 120;
-            camera.orthographicSize = Board.Height * .5f * foreshortening;
-            camera.aspect = Board.Width / (Board.Height * foreshortening);
 
             var desc = new RenderTextureDescriptor(PaintMask.Size, PaintMask.Height, RenderTextureFormat.ARGB32, 16)
             {
@@ -64,22 +51,55 @@ namespace RotateCarve
             Texture = new RenderTexture(desc) { name = "Wipers", wrapMode = TextureWrapMode.Clamp };
             camera.targetTexture = Texture;
 
-            Material Finish(string label, Color32 color)
+            Material Finish(string label, Color32 color, bool cutter = true)
             {
                 var material = new Material(shader) { name = label };
                 material.SetColor("_Enamel", color);
-                material.SetFloat("_Hub", Board.Hub);
+                material.SetFloat("_Hub", WiperMesh.PivotRadius);
+                // Draw the soft shadow over the lawn, then depth-test the metal
+                // against the compressed tips. Fixture meshes share this shader.
+                if (cutter)
+                {
+                    material.renderQueue = 2440;
+                    material.SetFloat("_Contour", .96f);
+                }
                 material.SetFloat("_GripRadius", WiperMesh.GripRadius);
                 return material;
             }
             normal = Finish("Turquoise", new Color32(9, 201, 194, 255));
             selected = Finish("Amber", new Color32(255, 180, 23, 255));
             contact = Finish("Impact", new Color32(255, 67, 27, 255));
-            silver = Finish("Chain steel", new Color32(161, 180, 197, 255));
+            silver = Finish("Chain steel", new Color32(161, 180, 197, 255), cutter: false);
             for (int i = 0; i < ropes.Length; i++) ropes[i] = new Part(root, "Chain " + (i + 1));
             mechanisms = new MechanismView(root, silver);
-            this.curlShader = curlShader;
-            this.paint = paint;
+        }
+
+        bool viewChanged;
+        public void Fit(Camera field)
+        {
+            // A unit of height projects to sin(tilt) in the camera's vertical axis.
+            // Keep the sidewalls readable head-on and limit parallax at steep angles.
+            float rise = Max(.01f, field.transform.forward.y);
+            float depth = Clamp(1.16f / rise, 1.55f, 2.20f);
+            WiperMesh.PlaceOnGrass(cutters, field.transform.position, Vector3.zero, WiperMesh.KnifeHeight, 1, depth);
+            // Only the puzzle fixtures are composited by the secondary camera.
+            camera.transform.SetPositionAndRotation(field.transform.position + Vector3.back * 4, field.transform.rotation);
+            camera.nearClipPlane = field.nearClipPlane;
+            camera.farClipPlane = field.farClipPlane;
+            camera.fieldOfView = field.fieldOfView;
+            camera.aspect = field.aspect;
+            camera.projectionMatrix = field.projectionMatrix;
+            viewChanged = true;
+        }
+
+        // Intersect in cutter space so camera tilt and housing height affect
+        // touch placement without moving any of the board's cutting circles.
+        public Vector2 TouchPoint(Ray ray)
+        {
+            Vector3 p = cutters.InverseTransformPoint(ray.origin);
+            Vector3 d = cutters.InverseTransformVector(ray.direction);
+            p += d * ((-WiperMesh.TouchPlane - p.z) / d.z);
+            return new Vector2(p.x, -p.y);
         }
 
         // The pivot belongs to the puzzle. The child transform belongs to the artist.
@@ -89,16 +109,19 @@ namespace RotateCarve
             readonly MeshFilter filter;
             readonly MeshRenderer renderer;
             Material lastFinish;
-            MaterialPropertyBlock fade;
+            MaterialPropertyBlock properties;
+            float lastAngle, lastTime, spin, speed;
+            static readonly int Spin = Shader.PropertyToID("_Spin");
+            static readonly int Opacity = Shader.PropertyToID("_Opacity");
             float lastOpacity = 1;
             public Transform Model => filter.transform;
 
-            public Part(Transform parent, string name)
+            public Part(Transform parent, string name, int layer = ModelLayer)
             {
                 pivot = new GameObject(name + " Pivot").transform;
                 pivot.SetParent(parent, false);
                 var item = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
-                item.layer = ModelLayer;
+                item.layer = layer;
                 item.transform.SetParent(pivot, false);
                 filter = item.GetComponent<MeshFilter>();
                 renderer = item.GetComponent<MeshRenderer>();
@@ -124,6 +147,36 @@ namespace RotateCarve
                 if (pivot.localPosition != position) pivot.localPosition = position;
             }
 
+            public void ResetDrive(float angle)
+            {
+                lastAngle = angle;
+                lastTime = Time.unscaledTime;
+                speed = spin = 0;
+                if (properties == null) return;
+                properties.SetFloat(Spin, 0);
+                renderer.SetPropertyBlock(properties);
+            }
+
+            // Only the rotor spins at idle. The board angle drives cutting and impacts.
+            public void Drive(float angle, float now, bool cutting)
+            {
+                float dt = Clamp(now - lastTime, 0, .05f);
+                float carrier = angle - lastAngle;
+                float travel = Abs(carrier);
+                lastAngle = angle;
+                lastTime = now;
+                const float idle = Board.Tau / 5f;
+                float target = cutting ? Min(16, 10 + travel / Max(.001f, dt) * 1.35f) : idle;
+                speed = MoveTowards(speed, target, (cutting ? 120 : 46) * dt);
+                // Cancel the arm's rotation so the teeth keep spinning clockwise
+                // on return strokes. Stay below half a tooth per frame to avoid aliasing.
+                float step = Min(speed * dt, .36f * Board.Tau / WiperMesh.RotorTeeth);
+                spin = Repeat(spin + carrier - step, Board.Tau);
+                properties ??= new MaterialPropertyBlock();
+                properties.SetFloat(Spin, spin);
+                renderer.SetPropertyBlock(properties);
+            }
+
             public bool Hide()
             {
                 if (!pivot.gameObject.activeSelf) return false;
@@ -136,9 +189,9 @@ namespace RotateCarve
                 bool changed = false;
                 if (lastOpacity != opacity)
                 {
-                    fade ??= new MaterialPropertyBlock();
-                    fade.SetFloat("_Opacity", opacity);
-                    renderer.SetPropertyBlock(fade);
+                    properties ??= new MaterialPropertyBlock();
+                    properties.SetFloat(Opacity, opacity);
+                    renderer.SetPropertyBlock(properties);
                     lastOpacity = opacity;
                     changed = true;
                 }
@@ -161,17 +214,8 @@ namespace RotateCarve
             }
         }
 
-        // Gear partners and multiple blades need independent rolls, even on the same frame.
-        public void Sweep(Board board, Board.Arm arm, int blade, float from, float to, int count)
-        {
-            int id = System.Array.IndexOf(board.Arms, arm);
-            int slot = board.Coupled(id) ? id : blade;
-            curls[slot].Sweep(arm, blade, models[id][blade].Model, from, to, count);
-        }
-
         void Bind(Board board)
         {
-            foreach (var source in curls) source.Clear();
             mechanisms.Bind(board);
             current = board;
             foreach (var shell in ice) shell.Hide();
@@ -180,7 +224,7 @@ namespace RotateCarve
                 var frozen = board.Arms[board.IceIndex];
                 for (int j = 0; j < frozen.Blades; j++)
                 {
-                    if (j == ice.Count) ice.Add(new IceShell(root, ModelLayer, iceShader));
+                    if (j == ice.Count) ice.Add(new IceShell(cutters, GrassField.Layer, iceShader));
                     ice[j].Bind(frozen);
                 }
             }
@@ -197,11 +241,9 @@ namespace RotateCarve
                 links[i].Reset(tether);
                 ropes[i].Bind(links[i].Mesh, links[i].Origin);
             }
-            int sources = board.Coupled(0) ? 2 : 1;
             for (int i = 0; i < board.Arms.Length; i++)
             {
                 var arm = board.Arms[i];
-                sources = Max(sources, arm.Blades);
                 if (i == models.Count) models.Add(new Part[Board.Arm.MaxBlades]);
                 for (int j = 0; j < arm.Blades; j++)
                 {
@@ -211,19 +253,20 @@ namespace RotateCarve
                         mesh = new WiperMesh().Build(arm.Radius, j == 0);
                         meshes.Add(key, mesh);
                     }
-                    var model = models[i][j] ??= new Part(root, "Wiper " + (i + 1) + (j == 0 ? "" : " Blade " + (j + 1)));
+                    var model = models[i][j] ??= new Part(cutters, "Wiper " + (i + 1) + (j == 0 ? "" : " Blade " + (j + 1)), GrassField.Layer);
                     model.Bind(mesh, arm.Origin);
+                    model.ResetDrive(arm.BladeAngle(j));
                 }
                 for (int j = arm.Blades; j < models[i].Length; j++) models[i][j]?.Hide();
             }
             for (int i = board.Arms.Length; i < models.Count; i++)
                 foreach (var model in models[i]) model?.Hide();
-            while (curls.Count < sources) curls.Add(new PaintCurls(root, ModelLayer, curlShader, paint));
         }
 
         public void Render(Board board, float now, bool flash, Vector3 wiperScale, Vector3 chainScale)
         {
-            bool redraw = current != board || !Texture.IsCreated();
+            bool redraw = viewChanged || current != board || !Texture.IsCreated();
+            viewChanged = false;
             if (current != board) Bind(board);
             redraw |= mechanisms.Render(board, now);
             for (int i = 0; i < links.Length; i++)
@@ -243,24 +286,26 @@ namespace RotateCarve
                 var arm = board.Arms[i];
                 if (board.PrototypeIndex == 10 && i == 0) models[i][0].Position(arm.Origin);
                 float opacity = arm.Done ? 1 - SmoothStep(0, 1, (now - arm.Removed) / .29f) : 1;
-                var finish = flash && (board.Hit == i || board.Owner == i) ? contact
-                    : board.Selected == i ? selected : normal;
+                var finish = now - arm.ImpactAt < .43f ? contact
+                    : arm.Moving || board.Selected == i ? selected : normal;
                 for (int j = 0; j < arm.Blades; j++)
                 {
                     var model = models[i][j];
+                    if (opacity > 0 && !(board.Frozen && board.IceIndex == i))
+                        model.Drive(arm.BladeAngle(j), now, arm.Moving && !arm.Recoiling);
                     var rotation = Quaternion.AngleAxis(-arm.BladeAngle(j) * Rad2Deg, Vector3.forward);
-                    redraw |= opacity > 0 ? model.Show(rotation, wiperScale, finish, opacity) : model.Hide();
-                    if (i == board.IceIndex) redraw |= ice[j].Render(model.Model, now - board.IceBrokenAt);
+                    if (opacity > 0) model.Show(rotation, wiperScale, finish, opacity);
+                    else model.Hide();
+                    if (i == board.IceIndex) ice[j].Render(model.Model, now - board.IceBrokenAt);
                 }
             }
-            foreach (var source in curls) redraw |= source.Render(mask, now);
             if (redraw && !camera.enabled) camera.Render();
         }
 
         public void Dispose()
         {
+            if (root) Object.Destroy(root.gameObject);
             foreach (var shell in ice) shell.Dispose();
-            foreach (var source in curls) source.Dispose();
             mechanisms.Dispose();
             if (camera) camera.targetTexture = null;
             Texture.Release();

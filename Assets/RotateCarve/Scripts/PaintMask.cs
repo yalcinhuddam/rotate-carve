@@ -5,8 +5,7 @@ using static UnityEngine.Mathf;
 
 namespace RotateCarve
 {
-    // Scan-convert the same chipped outline at 2.5 pixels per board unit.
-    // The artwork and the shadow are composited by the shader, never read back.
+    // Rasterize the swept area at 2.5 pixels per board unit.
     public sealed class PaintMask : IDisposable
     {
         public const int Size = Board.Width * 5 / 2, Height = Board.Height * 5 / 2;
@@ -19,11 +18,13 @@ namespace RotateCarve
         {
             Texture = new Texture2D(Size, Height, TextureFormat.R8, false, true)
             {
-                wrapMode = TextureWrapMode.Clamp,
-                name = "Carved sectors"
+                name = "Cut grass",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
             };
             for (int i = 0; i < Height; i++) lines[i] = new List<int>(8);
         }
+
         public void Dispose()
         {
             if (Application.isPlaying) UnityEngine.Object.Destroy(Texture);
@@ -34,6 +35,36 @@ namespace RotateCarve
         {
             int x = FloorToInt(p.x * Size / Board.Width), y = FloorToInt(p.y * Size / Board.Width);
             return x < 0 || y < 0 || x >= Size || y >= Height || data[y * Size + x] != 0;
+        }
+
+        // One uncovered texel is enough to keep the arm. Remember it while other
+        // cutters are active so most frames need only a single byte lookup.
+        readonly Dictionary<Board.Arm, int> remaining = new();
+
+        public bool Covers(Board.Arm arm)
+        {
+            if (remaining.TryGetValue(arm, out int index) && data[index] == 0) return false;
+            const float scale = (float)Size / Board.Width;
+            Vector2 center = arm.Origin * scale;
+            // The outermost unit is the feathered blade edge. Ignore raster slivers
+            // there, but retain even a small island anywhere inside the cutting disc.
+            float radius = (arm.CutRadius - 1f) * scale;
+            int first = Max(0, CeilToInt(center.y - radius - .5f));
+            int last = Min(Height - 1, FloorToInt(center.y + radius - .5f));
+            for (int y = first; y <= last; y++)
+            {
+                float dy = y + .5f - center.y;
+                float half = Sqrt(Max(0, radius * radius - dy * dy));
+                int left = Max(0, CeilToInt(center.x - half - .5f));
+                int right = Min(Size - 1, FloorToInt(center.x + half - .5f));
+                if (left > right) continue;
+                int gap = Array.IndexOf(data, (byte)0, y * Size + left, right - left + 1);
+                if (gap < 0) continue;
+                remaining[arm] = gap;
+                return false;
+            }
+            remaining.Remove(arm);
+            return true;
         }
 
         void Start(Vector2 p)
@@ -70,45 +101,44 @@ namespace RotateCarve
                 row.Clear();
             }
         }
-        void Sector(Board.Arm arm, int id, int level, float low, float high)
+        void Disc(Vector2 center, float radius)
         {
-            float r = arm.Radius + Board.Rail;
-            int n = CeilToInt(Board.Tau * r / 1.58f);
-            float step = Board.Tau / n;
-            float Chip(int i)
-            {
-                double v = Math.Sin((i + 1) * 71.134 + (id + 1) * 137.78 + level * 5.218) * 43356.73;
-                return (float)(v - Math.Floor(v));
-            }
-            Vector2 Rim(float a, int i)
-            {
-                i = (i % n + n) % n;
-                float radius = r + .45f + 1.45f * Sin(15 * a + id) * Cos(9 * a) + Chip(i) * 2.1f + (Chip(i + 485) > .87f ? Chip(i + 935) * 3.3f : 0);
-                return arm.Origin + Board.Direction(a) * radius;
-            }
-            void Side(float a, int sign)
-            {
-                var axis = Board.Direction(a);
-                for (int j = 0; j <= 36; j++)
-                {
-                    float d = 4 + (r - 6) * (sign == 1 ? 1 - j / 36f : j / 36f);
-                    Edge(arm.Origin + axis * d + new Vector2(-axis.y, axis.x) * (sign * (Board.Rail + .18f + Chip(j + 647) * 2.2f)));
-                }
-            }
+            int segments = Max(24, CeilToInt(Board.Tau * radius / 4));
+            Start(center + Vector2.right * radius);
+            for (int i = 1; i < segments; i++)
+                Edge(center + Board.Direction(i * Board.Tau / segments) * radius);
+            Close();
+        }
+
+        void Cutter(Board.Arm arm, float angle)
+        {
+            Vector2 axis = Board.Direction(angle);
+            Vector2 head = arm.Origin + axis * (arm.Radius - WiperMesh.GripInset);
+            Vector2 side = Vector2.Perpendicular(axis) * Board.Rail;
+            Start(arm.Origin - side);
+            Edge(head - side); Edge(head + side); Edge(arm.Origin + side);
+            Close();
+            Disc(head, WiperMesh.GripRadius);
+        }
+
+        void Sector(Board.Arm arm, float low, float high)
+        {
+            float radius = arm.CutRadius;
             if (arm.Done)
             {
-                Start(Rim(0, 0));
-                for (int i = 1; i < n; i++) Edge(Rim(i * step, i));
-                Close();
+                Disc(arm.Origin, radius);
                 return;
             }
-            int begin = CeilToInt(low / step), end = FloorToInt(high / step) + 1;
-            Start(arm.Origin); Side(low, -1); Edge(Rim(low, begin));
-            for (int i = begin; i < end; i++) Edge(Rim(i * step, i));
-            Edge(Rim(high, end - 1)); Side(high, 1); Close();
-            Start(arm.Origin + Vector2.right * Board.Hub);
-            for (int i = 1; i < 36; i++) Edge(arm.Origin + Board.Direction(i * Board.Tau / 36) * Board.Hub);
+            // A continuous sweep plus the exact cutter footprints at both extremes.
+            // Sampling only the two poses would miss stems during fast drags.
+            int steps = Max(1, CeilToInt((high - low) * radius / 4));
+            Start(arm.Origin);
+            for (int i = 0; i <= steps; i++)
+                Edge(arm.Origin + Board.Direction(Lerp(low, high, (float)i / steps)) * radius);
             Close();
+            Cutter(arm, low);
+            Cutter(arm, high);
+            Disc(arm.Origin, Board.Hub);
         }
         // Rail strokes stay where they were scraped, even if the screw moves
         // several times between rendered frames.
@@ -116,12 +146,23 @@ namespace RotateCarve
         public void TrackStroke(Board board, Board.Arm arm, float from, float to)
         {
             if (board == owner && board.PrototypeIndex == 10 && arm == board.Arms[0])
-                Sector(arm, 0, board.Level, Min(from, to), Max(from, to));
+                Sector(arm, Min(from, to), Max(from, to));
         }
+
+        bool uploadPending;
 
         public void Refresh(Board board)
         {
+            Rasterize(board);
+            Upload();
+        }
+
+        // Several cutters may query the CPU mask in one frame. Upload only the
+        // final result after all completions have been resolved.
+        internal void Rasterize(Board board)
+        {
             if (owner != board || board.PrototypeIndex != 10) Array.Clear(data, 0, data.Length);
+            if (owner != board || board.OnTrack) remaining.Clear();
             owner = board;
             for (int i = 0; i < board.Arms.Length; i++)
             {
@@ -133,12 +174,19 @@ namespace RotateCarve
                     for (int j = 0; j < sectors; j++)
                     {
                         float offset = j * arm.Pitch;
-                        Sector(arm, i, board.Level, arm.Low + offset, arm.High + offset);
+                        Sector(arm, arm.Low + offset, arm.High + offset);
                     }
                 }
             }
+            uploadPending = true;
+        }
+
+        internal void Upload()
+        {
+            if (!uploadPending) return;
             Texture.SetPixelData(data, 0);
             Texture.Apply(false, false);
+            uploadPending = false;
         }
     }
 }

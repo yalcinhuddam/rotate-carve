@@ -19,10 +19,8 @@ namespace RotateCarve
         public bool Locked => PrototypeIndex == 6 && !Unlocked;
         public bool Unlocked { get; private set; }
         public bool Coupled(int id) => PrototypeIndex == 4 && id < 2;
-        public int Ratchet(int id) => PrototypeIndex == 7 ? (id == 1 ? -1 : 1) : Arms[id].TurnSign;
-        public string DirectionHint(int id) => Ratchet(id) > 0
-            ? "Oku izle. Bu kol saat yönünde döner."
-            : "Oku izle. Bu kol saat yönünün tersine döner.";
+        public int Ratchet(int id) => (PrototypeIndex == 7 ? 1 : Arms[id].TurnSign) * (Arms[id].ReverseNext ? -1 : 1);
+        public const string DirectionHint = "Kesiciye dokun. Saat yönünde döner.";
         public bool OnTrack => PrototypeIndex == 10 && !Arms[0].Done;
         public bool HasRing => PrototypeIndex == 8 && !Arms[0].Done;
         public int NextAvailable(int start)
@@ -38,24 +36,24 @@ namespace RotateCarve
         public string Instruction => PrototypeIndex switch
         {
             4 => "Ortadaki kollardan birini çevir. Dişliler diğerini ters yönde döndürür.",
-            5 when Arms[1].Done => "Bariyer geçildi. Kalan kazıyıcıları döndür.",
+            5 when Arms[1].Done => "Bariyer geçildi. Kalan bıçakları döndür.",
             5 when ButtonDown => "Bariyer indi. Sol kolu burada bırakıp sağdakini döndür.",
             5 => "Sol kolun ucunu altın düğmede bırak. Sağdaki bariyer iner.",
             6 when Flying => "Anahtar kilide gidiyor…",
-            6 => "Sol üstteki kazıyıcıyla altın anahtara dokun.",
-            7 => "Her kazıyıcı yalnızca kendi okunun gösterdiği yönde döner.",
-            8 when !HasRing => "Kalan kazıyıcıları tam tur döndür.",
+            6 => "Sol üstteki bıçakla altın anahtara dokun.",
+            7 => "Her bıçak yalnızca kendi okunun gösterdiği yönde döner.",
+            8 when !HasRing => "Kalan bıçakları tam tur döndür.",
             8 when Arms[0].Angle - RingAngle >= RingTravel - .01f => "Turkuaz tutamaktan halkayı saat yönünde çevir.",
             8 when RingAngle - Arms[0].Angle >= RingTravel - .01f => "Halkayı saat yönünün tersine çevir ya da kolu ileri götür.",
             8 => "Kolu açıklıktan ilerlet. Takılınca turkuaz tutamaktan halkayı çevir.",
             9 when GateOpen => "Mıknatıslar birleşti! Sürgü açıldı, artık tüm kollar serbest.",
             9 => "Kırmızı ve mavi uçları buluştur. Alttaki sürgü geri çekilsin.",
-            10 when !OnTrack => "Kalan kazıyıcıları tam tur döndür.",
-            10 when Arms[0].Origin.x <= 120 => "Vida yerinde. Kazıyıcıyı ucundan tutup döndür.",
-            10 => "Ortadaki vidayı rayda sola kaydır. Sonra kolu ucundan döndür.",
+            10 when !OnTrack => "Kalan bıçakları tam tur döndür.",
+            10 when Arms[0].Origin.x <= 120 => "Vida yerinde. Bıçağa dokun.",
+            10 => "Ortadaki vidayı rayda sola kaydır. Sonra kola dokun.",
             11 when !Chained && !SecondChain.Attached => "İki zincir de koptu. Kalan kolları döndür.",
             11 => "İki zinciri de gevşet. Ortadaki kol tam tur atınca ikisi de kopar.",
-            _ => "Kazıyıcıyı iki yönde de döndürebilirsin."
+            _ => DirectionHint
         };
 
         bool NeedsGuidance => PrototypeIndex switch
@@ -75,14 +73,14 @@ namespace RotateCarve
             if (HasRing && Hit >= 0 && !Arms[Hit].Done)
             {
                 Selected = Meter = Hit;
-                Message = "Önce ışıklı kolu geri çek. Halka için yer aç.";
+                Message = "Önce ışıklı kola dokun. Halka için yer aç.";
                 return true;
             }
             int id = PrototypeIndex switch
             {
                 5 when ButtonDown => 1,
                 9 when Abs(Arms[0].Angle) < .01f => 1,
-                11 when !Clear(0, Tau) => Abs(Arms[1].Angle) > .01f ? 1 : 2,
+                11 when !float.IsPositiveInfinity(TapStop(0)) => Abs(Arms[1].Angle) > .01f ? 1 : 2,
                 _ => 0
             };
             Selected = Meter = id;
@@ -99,7 +97,7 @@ namespace RotateCarve
             if (!Flying || now < KeyAt + FlightTime) return false;
             Unlocked = true;
             Selected = Meter = 1;
-            Message = "Kilit açıldı! Sağ üstteki kazıyıcı serbest.";
+            Message = "Kilit açıldı! Sağ üstteki bıçak serbest.";
             return true;
         }
 
@@ -123,7 +121,7 @@ namespace RotateCarve
         {
             Arm arm = Arms[id];
             point = arm.Origin;
-            if (Ratchet(id) * (angle - arm.Angle) < 0) return -4;
+            if (!arm.Moving && Ratchet(id) * (angle - arm.Angle) < 0) return -4;
             if (HasRing && id == 0 && Abs(angle - RingAngle) > RingTravel)
             {
                 point += Direction(angle) * RingRadius;
@@ -168,7 +166,7 @@ namespace RotateCarve
             float a = Arms[0].Angle;
             RingAngle = Clamp(RingAngle + delta, a - RingTravel, a + RingTravel);
             Hit = -3;
-            Message = "Şimdi kazıyıcıyı halkanın açıklığı boyunca döndür.";
+            Message = "Şimdi bıçağı halkanın açıklığı boyunca döndür.";
         }
 
         public void SlidePivot(float x)
@@ -187,7 +185,7 @@ namespace RotateCarve
                 Message = "Kol takıldı. Ucundan biraz çevirip vidayı tekrar kaydır.";
                 return;
             }
-            Message = arm.Origin.x > 120 ? Instruction : "Vida yerinde. Kazıyıcıyı ucundan tutup döndür.";
+            Message = arm.Origin.x > 120 ? Instruction : "Vida yerinde. Bıçağı ucundan tutup döndür.";
         }
     }
 }

@@ -6,35 +6,209 @@ using RotateCarve;
 public static class BoardChecks
 {
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
-    static void CheckDrag()
+    static void CheckCuttingSpeed()
     {
-        var arm = new Board.Arm(100, 100, 80, 0);
-        Vector2 Point(float degrees, float fraction = 1) =>
-            arm.Origin + Board.Direction(degrees * Mathf.Deg2Rad) * (arm.Radius * fraction);
-        void Expect(float radians, float degrees, string label) =>
-            Check(Mathf.Abs(radians * Mathf.Rad2Deg - degrees) < .001f, label);
+        // Measure travel after the same acceleration ramp on both sides of the trial boundary.
+        void CheckTravel(int level, float speed, bool prototype = false)
+        {
+            var board = new Board(level, prototype);
+            float start = board.Arms[0].Angle;
+            Check(board.Tap(0), "start speed check");
+            for (int i = 1; i <= 12; i++) board.AdvanceTurn(1f / 60, i / 60f);
+            float expected = speed * (.2f - .11f / 2);
+            Check(Mathf.Abs(board.Arms[0].Angle - start - expected) < .0001f,
+                $"cutter speed on level {level + 1}, prototype {prototype}");
+        }
+        CheckTravel(0, 3.6f);
+        CheckTravel(1, 3.6f);
+        CheckTravel(2, 3.6f);
+        CheckTravel(3, 4.25f);
+        CheckTravel(0, 4.25f, prototype: true);
+    }
 
-        var drag = new ScraperDrag(arm, Point(175));
-        Expect(drag.Advance(Point(-175, .85f)), 10, "wrap at full speed");
-        arm.Angle = 10 * Mathf.Deg2Rad;
-        Expect(drag.Advance(Point(165, .425f)), -10, "reverse at half speed");
-        arm.Angle = 0;
-        Expect(drag.Advance(Point(175, .085f)), 1, "fine input near pivot");
-        arm.Angle = Mathf.Deg2Rad;
-        Expect(drag.Advance(arm.Origin), 0, "pivot");
-        Expect(drag.Advance(Point(0)), 0, "exit pivot without jumping");
+    static void CheckTap()
+    {
+        foreach (int fps in new[] { 20, 60, 120 })
+        foreach (bool barrier in new[] { false, true })
+        {
+            var b = barrier ? new Board(5, prototype: true) : new Board(2);
+            var arm = b.Arms[1];
+            float start = arm.Angle, other = b.Arms[0].Angle;
+            int hits = 0;
+            b.Impact += (id, obstacle, delta) => hits++;
+            Check(b.Tap(1), "start cutter");
+            int frame = 0;
+            while (b.InMotion && !arm.Recoiling && frame < 2 * fps)
+                b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+            Check(arm.Recoiling && b.Hit == (barrier ? -7 : 0) && !b.Tap(1), "tap contact");
+            float stop = arm.Angle, progress = b.Progress, peak = 0;
+            while (b.InMotion && frame < 3 * fps)
+            {
+                b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+                peak = Mathf.Max(peak, (stop - arm.Angle) * arm.Radius);
+                Check(arm.Angle >= start && arm.Angle <= stop && b.Progress == progress, "recoil within cut arc");
+            }
+            Check(!b.InMotion && hits == 1 && arm.Angle < stop && b.Arms[0].Angle == other, "single impact and rebound");
+            Check(Mathf.Abs(stop - arm.Angle - 17f / arm.Radius) < .001f, "tip rebound distance");
+            Check(peak > 24, "visible initial kick");
+            Check(arm.ReverseNext && b.Tap(1), "reverse after settling");
+            float pivot = arm.Angle;
+            for (int i = 0; i < 2 * fps && b.InMotion; i++) b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+            Check(!b.InMotion && !arm.ReverseNext && arm.Angle < pivot && hits == 2,
+                "second collision restores clockwise direction");
+        }
+    }
 
-        var b = new Board(0, prototype: true);
-        arm = b.Arms[0];
-        float start = arm.Angle * Mathf.Rad2Deg;
-        drag = new ScraperDrag(arm, Point(start));
-        b.Move(0, drag.Advance(Point(start - 150)), 0);
-        Check(b.Hit == 1, "drag stops at other arm");
-        float stop = arm.Angle * Mathf.Rad2Deg;
-        Expect(drag.Advance(Point(stop - 10)), 0, "pointer still beyond stop");
-        Expect(drag.Advance(Point(stop + 5)), 5, "pointer clears stop");
-        drag = new ScraperDrag(arm, Point(stop - 3));
-        Expect(drag.Advance(Point(stop + 2)), 5, "new grip resets target");
+    static void CheckLastCutter()
+    {
+        using var mask = new PaintMask();
+        foreach (int fps in new[] { 20, 30, 60, 120 })
+        {
+            var b = new Board(0);
+            int frame = 0, finishes = 0;
+            void Tick() => b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+            Check(b.Tap(0), "first tutorial cutter");
+            while (frame < 2 * fps) Tick();
+            Check(b.Cleared == 1 && !b.InMotion && b.Arms[1].Extent == 0,
+                "level one waits for the second tap");
+            Check(b.Tap(1), "start last tutorial cutter manually");
+            while (b.InMotion && frame < 4 * fps) Tick();
+            Check(b.Won, "level one completes after two taps");
+
+            b = new Board(1);
+            frame = 0;
+            b.IsAreaCleared = a => { mask.Refresh(b); return mask.Covers(a); };
+            b.Finished += _ => finishes++;
+            Check(b.Tap(0) && b.Tap(1), "start two cutters on level two");
+            while (b.Cleared < 2 && frame < 2 * fps) Tick();
+            var last = b.Arms[2];
+            Check(finishes == 2 && last.Moving && !b.Tap(2), "last cutter starts without input");
+            while (b.InMotion && frame < 4 * fps) Tick();
+            mask.Refresh(b);
+            Check(b.Won && last.Done && !b.InMotion && finishes == 3 && mask.Covers(last),
+                "last cutter clears its grass and disappears once");
+
+            b = new Board(1);
+            frame = 0;
+            b.Tap(0); b.Tap(1);
+            while (frame < fps / 2) Tick();
+            b.Tap(2);
+            while (frame < fps) Tick();
+            float angle = b.Arms[2].Angle;
+            Tick();
+            float stride = b.Arms[2].Angle - angle;
+            while (b.Cleared < 2 && frame < 2 * fps) Tick();
+            angle = b.Arms[2].Angle;
+            Tick();
+            Check(b.Cleared == 2 && stride > 0 && Mathf.Abs(b.Arms[2].Angle - angle - stride) < .0001f,
+                "moving last cutter keeps its speed");
+        }
+    }
+
+    static void CheckSimultaneousTaps()
+    {
+        foreach (int fps in new[] { 20, 30, 60, 120 })
+        {
+            var b = new Board(1);
+            var a = b.Arms[0];
+            var other = b.Arms[1];
+            Check(b.Tap(0) && b.Tap(1) && b.Tap(2), "three simultaneous cutters");
+            int frame = 0;
+            void Tick() => b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+            for (int i = 0; i < fps * 3 / 5; i++) Tick();
+            Check(a.Angle > a.Low && a.Angle - a.Low < 2.5f && other.Angle > other.Low && b.Arms[2].Angle > b.Arms[2].Low,
+                "independent clockwise motion");
+            Check(!b.Tap(0) && !a.ReverseNext && !other.ReverseNext, "ignore in-flight retaps");
+            while (b.InMotion && frame < 4 * fps) Tick();
+            Check(b.Won && !b.InMotion, "simultaneous clear");
+
+            b = new Board(0);
+            a = b.Arms[0] = new Board.Arm(100, 200, 90, -50);
+            other = b.Arms[1] = new Board.Arm(220, 200, 90, 130);
+            int hits = 0;
+            b.Impact += (id, obstacle, delta) => hits++;
+            b.Tap(0); b.Tap(1);
+            for (int i = 0; i < fps && b.InMotion; i++) Tick();
+            Check(hits == 1 && !b.InMotion && a.Angle < a.High && other.Angle < other.High,
+                "moving cutters both rebound on one impact");
+            Check(a.High < 0 && other.High < Mathf.PI, "no crossing at impact");
+
+            Check(a.ReverseNext && other.ReverseNext, "both directions flip");
+            b = new Board(2);
+            a = b.Arms[1];
+            void FinishTap(int id)
+            {
+                Check(b.Tap(id), "tap after stop");
+                for (int i = 0; i < 2 * fps && b.Arms[id].Moving; i++) Tick();
+                Check(!b.Arms[id].Moving, "tap settles");
+            }
+            FinishTap(1);
+            Check(a.ReverseNext && !b.Arms[0].ReverseNext, "only moving cutter flips");
+            FinishTap(0); FinishTap(3); FinishTap(2);
+            float pivot = a.Angle, lastGrass = a.High - a.Pitch, previouslyCut = a.Extent, fresh = 0;
+            b.Carved += (arm, from, to) => fresh += Mathf.Abs(to - from);
+            Check(a.Moving && a.ReverseNext, "last cutter resumes in reverse after impact");
+            for (int i = 0; i < 2 * fps && b.InMotion; i++) Tick();
+            Check(b.Won && pivot - a.Angle < Board.Tau && Mathf.Abs(a.Angle - lastGrass) < .0001f,
+                "return stops at last uncut sector");
+            Check(Mathf.Abs(fresh + previouslyCut - Board.Tau) < .0001f, "no duplicate grass on return");
+        }
+    }
+
+    static void CheckCombos()
+    {
+        var b = new Board(1);
+        int calls = 0;
+        b.Finished += arm => Check(arm.Done && b.ComboCount == ++calls, "completion order");
+        b.Move(0, Board.Tau, 1);
+        b.Move(0, Board.Tau, 1.1f);
+        Check(calls == 1 && b.ComboCount == 1, "no duplicate completion");
+        b.Move(1, Board.Tau, 2f);
+        Check(b.ComboCount == 2, "exactly one second still scores");
+        b.Move(2, Board.Tau, 3f);
+        Check(calls == 3 && b.Won, "rolling combo through level end");
+
+        b = new Board(1);
+        b.Arms[0] = new Board.Arm(139, 202, 132, 35, 3);
+        b.Move(0, Board.Tau, 1);
+        Check(b.ComboCount == 1, "one score per multi-blade group");
+        b.Move(1, Board.Tau, 2.001f);
+        Check(b.ComboCount == 1, "combo expired");
+        b.Move(2, Board.Tau, 2.9f);
+        Check(b.ComboCount == 2, "new combo after timeout");
+
+        b = new Board(2);
+        Check(b.ComboCount == 0, "fresh combo state");
+        b.Tap(1);
+        for (int i = 0; i < 120 && b.InMotion; i++) b.AdvanceTurn(1f / 60, i / 60f);
+        Check(b.Hit == 0 && b.ComboCount == 0, "collision does not score");
+
+        foreach (int fps in new[] { 20, 30, 60, 120 })
+        {
+            b = new Board(1);
+            for (int i = 0; i < 3; i++) b.Tap(i);
+            for (int i = 0; i < 2 * fps && b.InMotion; i++) b.AdvanceTurn(1f / fps, i / (float)fps);
+            Check(b.Won && b.ComboCount == 3, "same-frame triple");
+
+            // Level 20. Clear two arms, then park the third against its neighbour.
+            b = new Board(19);
+            int frame = 0;
+            void Tick() => b.AdvanceTurn(1f / fps, ++frame / (float)fps);
+            foreach (int id in new[] { 5, 6, 2 })
+            {
+                Check(b.Tap(id), "combo setup");
+                for (int i = 0; i < 2 * fps && b.InMotion; i++) Tick();
+            }
+            int[] order = { 0, 1, 3, 7, 8 };
+            int gap = fps / 10;
+            for (int i = 0; i < 3 * fps; i++)
+            {
+                if (i % gap == 0 && i / gap < order.Length)
+                    Check(b.Tap(order[i / gap]), "staggered combo tap");
+                Tick();
+            }
+            Check(b.Cleared == 7 && b.ComboCount == 5 && !b.InMotion, "level 20 quintuple");
+        }
     }
 
     static void CheckTether(int level, int upper, int lower)
@@ -145,9 +319,9 @@ public static class BoardChecks
         Finish(2, 3, 1, 4);
 
         Start(7);
-        b.Move(0, -2, 0); b.Move(1, 2, 0);
+        b.Move(0, -2, 0); b.Move(1, -2, 0);
         Check(b.Progress == 0 && b.Hit == -4, "wrong way");
-        Finish(1, -2, 3);
+        Finish(1, 2, 3);
 
         Start(8);
         b.Move(0, Board.Tau, 0);
@@ -208,7 +382,7 @@ public static class BoardChecks
                 stage.Move(id, Board.Tau, 0);
                 Check(group.Extent == 0, "frozen group moved");
             }
-            // Isolate one shared screw and drag it by each tip, across the angle wrap.
+            // Isolate one shared screw and tap each tip, across the angle wrap.
             for (int k = 0; k < count; k++)
             {
                 var b = new Board(0);
@@ -216,17 +390,13 @@ public static class BoardChecks
                 float start = arm.BladeAngle(k);
                 var grip = arm.Tip(start);
                 Check(b.Pick(grip) == 0, "multi-blade grip");
-                var drag = new ScraperDrag(arm, grip);
-                int sign = k % 2 == 0 ? 1 : -1;
-                void Pull(float fraction) => b.Move(0, drag.Advance(arm.Tip(start + sign * fraction * arm.Pitch)), 0);
-                Pull(.5f);
-                Check(Mathf.Abs(b.Progress - .25f) < .0001f && !arm.Done, "shared half sweep");
-                Pull(.1f); Pull(.5f);
-                Check(Mathf.Abs(b.Progress - .25f) < .0001f, "repeated sector");
-                Pull(.99f);
-                Check(!arm.Done, "early group removal");
-                Pull(1.05f);
-                Check(arm.Done && b.Cleared == 1 && b.Degrees == 360 / count, "one pitch removes one group");
+                Check(b.Tap(b.Pick(grip)), "start from any tip");
+                b.AdvanceTurn(.14f, .14f);
+                Check(arm.Angle > arm.Low && b.Progress > 0 && !arm.Done, "shared clockwise sweep");
+                for (int j = 1; j <= 100 && arm.Moving; j++) b.AdvanceTurn(1f / 60, .14f + j / 60f);
+                Check(arm.Done && b.Cleared == 1 && Mathf.Approximately(arm.Extent * Mathf.Rad2Deg, 360 / count), "one pitch of fresh grass per blade");
+                Check(!arm.Moving && Mathf.Abs(arm.BladeAngle(k) - start - arm.Pitch) < .0001f,
+                    "multi-blade rotation ends when the disc is cut");
             }
         }
 
@@ -240,6 +410,157 @@ public static class BoardChecks
         pair.Arms[1] = new Board.Arm(60, 280, 65, 0);
         pair.Move(1, -Board.Tau, 0);
         Check(pair.Hit == 0 && pair.Contact.x < 160 && !pair.Arms[1].Done, "stationary secondary blade");
+    }
+
+    static void CheckMowing()
+    {
+        using var mask = new PaintMask();
+        foreach (int direction in new[]{ -1, 1 })
+        {
+            var b = new Board(0);
+            var arm = b.Arms[0] = new Board.Arm(160, 190, 110, 0);
+            mask.Refresh(b);
+            const float rotorRadius = 19;
+            var head = arm.Origin + Vector2.right * (arm.CutRadius - rotorRadius);
+            var side = new Vector2(0, -direction); // Board Y increases downwards.
+            Check(!mask.IsCleared(head), "new level restores grass");
+            b.Move(0, direction * Mathf.PI, 0);
+            mask.Refresh(b);
+            Check(mask.IsCleared(head + side * (rotorRadius - 1)) &&
+                !mask.IsCleared(head + side * (rotorRadius + 1)), "round rotor footprint");
+            Check(mask.IsCleared(arm.Origin - side * 108) && !mask.IsCleared(arm.Origin - side * 117), "fast sweep radius");
+            int extraCuts = 0;
+            b.Carved += (_, _, _) => extraCuts++;
+            b.Move(0, -direction * Mathf.PI * .75f, 1);
+            mask.Refresh(b);
+            Check(extraCuts == 0 && mask.IsCleared(arm.Origin - side * 108), "no regrowth or extra cut on reversal");
+        }
+    }
+
+    static void CheckGrassPatterns()
+    {
+        for (int level = 0; level < Campaign.Count; level++)
+        {
+            var b = new Board(level);
+            var pattern = new GrassPattern(level, b.PlayHeight);
+            int reachable = 0;
+            bool crossesBoundary = false;
+            foreach (var arm in b.Arms)
+            {
+                int colours = 0;
+                for (int angle = 0; angle < 360; angle += 10)
+                {
+                    Vector2 point = arm.Origin + Board.Direction(angle * Mathf.Deg2Rad) * (arm.CutRadius - 2);
+                    colours |= 1 << GrassPattern.Region(pattern.Sample(point));
+                }
+                reachable |= colours;
+                if ((colours & (colours - 1)) != 0) crossesBoundary = true;
+            }
+            Check(crossesBoundary && reachable == 7, $"level {level + 1} sweeps across the grass pattern");
+        }
+
+        // A colour boundary must never stop or extend the physical sweep.
+        using var mask = new PaintMask();
+        var first = new Board(0);
+        first.Move(0, Board.Tau, 1);
+        mask.Refresh(first);
+        var cutter = first.Arms[0];
+        Check(cutter.Done && mask.Covers(cutter) && !mask.IsCleared(first.Arms[1].Origin),
+            "full circle cleared independently of colour");
+        for (int angle = 0; angle < 360; angle++)
+        {
+            Vector2 axis = Board.Direction(angle * Mathf.Deg2Rad);
+            Check(mask.IsCleared(cutter.Origin + axis * (cutter.CutRadius - 1)) &&
+                !mask.IsCleared(cutter.Origin + axis * (cutter.CutRadius + 1)), "physical sweep radius");
+        }
+    }
+
+    static void CheckUntouchedCutter()
+    {
+        using var mask = new PaintMask();
+        // Two pre-cut arcs overlap across a third cutter. Neither covers it alone.
+        var b = new Board(1);
+        var idle = b.Arms[0] = new Board.Arm(160, 200, 34, 90);
+        b.Arms[1] = new Board.Arm(100, 200, 74, 180);
+        b.Arms[2] = new Board.Arm(220, 200, 74, 0);
+        float start = idle.Angle;
+        int finishes = 0;
+        b.Finished += arm => { if (arm == idle) finishes++; };
+        b.IsAreaCleared = arm => { mask.Refresh(b); return mask.Covers(arm); };
+
+        for (int i = 1; i <= 2; i++)
+        {
+            var neighbour = b.Arms[i];
+            neighbour.Low = neighbour.Angle - Board.Tau + .01f;
+            Check(b.Tap(i), "start neighbouring cutter");
+            b.AdvanceTurn(.05f, i * .1f);
+            Check(neighbour.Done, "neighbour completed");
+            if (i == 1) Check(!idle.Done && finishes == 0, "partial coverage keeps untouched cutter");
+        }
+        Check(idle.Done && idle.Angle == start && !idle.Moving && !b.Tap(0),
+            "neighbours clear untouched cutter without a tap");
+        Check(b.Won && b.Cleared == 3 && finishes == 1 && b.ComboCount == 3,
+            "automatic completion scores once and can end the level");
+    }
+
+    static void CheckGrassCompletion()
+    {
+        using var mask = new PaintMask();
+        foreach (int fps in new[] { 20, 60, 120 })
+        foreach (bool neighbourLast in new[] { false, true })
+        {
+            // In level 14 the eighth cutter can reach the same tiny patch as the eleventh.
+            var b = new Board(13);
+            var arm = b.Arms[7];
+            float now = 0;
+            int finishes = 0;
+            bool dirty = true;
+            b.Carved += (_, _, _) => dirty = true;
+            b.Finished += a =>
+            {
+                dirty = true;
+                if (a == arm) finishes++;
+            };
+            b.IsAreaCleared = a =>
+            {
+                if (dirty) { mask.Refresh(b); dirty = false; }
+                return mask.Covers(a);
+            };
+            void Turn(int id)
+            {
+                Check(b.Tap(id), "tap for shared area");
+                for (int frame = 0; b.InMotion && frame < 3 * fps; frame++)
+                    b.AdvanceTurn(1f / fps, now += 1f / fps);
+                Check(!b.InMotion, "settled after shared sweep");
+            }
+
+            Turn(7);
+            Check(!arm.Done && arm.ReverseNext && finishes == 0, "uncut area stays playable");
+            Turn(neighbourLast ? 7 : 10);
+            Check(!arm.Done && finishes == 0, "remaining grass prevents removal");
+            if (neighbourLast) Check(arm.Progress > .95f, "nearly cut is not enough");
+            float resting = arm.Angle, lastImpact = arm.ImpactAt;
+            Turn(neighbourLast ? 10 : 7);
+            Check(arm.Done && !b.Tap(7) && finishes == 1 && b.Cleared == 1 && b.ComboCount == 1,
+                "clear area completes exactly once");
+            if (neighbourLast) Check(arm.Angle == resting, "neighbour clears a stationary cutter");
+            else Check(arm.ImpactAt == lastImpact && !arm.Moving && Mathf.Abs(arm.Angle - resting) < Board.Tau,
+                "remove on final cut before a second collision");
+        }
+
+        // The last tiny strip can also be covered by the same rotor on the return pass.
+        var last = new Board(28);
+        last.IsAreaCleared = a => { mask.Refresh(last); return mask.Covers(a); };
+        int impacts = 0;
+        last.Impact += (_, _, _) => impacts++;
+        float time = 0;
+        for (int i = 0; i < 2; i++)
+        {
+            Check(last.Tap(3), "return stroke");
+            for (int frame = 0; last.InMotion && frame < 150; frame++)
+                last.AdvanceTurn(1f / 60, time += 1f / 60);
+        }
+        Check(last.Arms[3].Done && last.Cleared == 1 && impacts == 1 && last.Chained, "clear before impact and keep unrelated chain");
     }
 
     static void CheckMultiBladePaint()
@@ -309,8 +630,8 @@ public static class BoardChecks
         Board b = null;
         int[] counts = { 2, 3, 4, 7, 7, 9, 7, 9, 12, 6, 6, 9, 7, 14, 9,
                               2, 5, 8, 4, 9, 4, 7, 9, 8, 11, 2, 5, 8, 5, 10 };
-        int[] openers = { 2, 3, 2, 2, 2, 1, 0, 1, 2, 0, 1, 1, 2, 1, 0,
-                              2, 2, 1, 1, 0, 3, 2, 0, 1, 1, 1, 2, 1, 1, 0 };
+        int[] openers = { 2, 3, 2, 3, 2, 3, 0, 1, 3, 2, 3, 3, 3, 4, 2,
+                          2, 3, 2, 1, 2, 3, 2, 2, 2, 4, 1, 2, 3, 1, 1 };
         Check(Campaign.Count == counts.Length, "campaign length");
         void StartLevel(int number)
         {
@@ -352,129 +673,117 @@ public static class BoardChecks
                 if (number == 3) Check(a.Radius >= 88, "long arms for first contact");
                 if (b.CanMove(i))
                 {
-                    foreach (int sign in new[] { -1, 1 })
-                    {
-                        var copy = new Board(number - 1);
-                        copy.Move(i, sign * Board.Tau, 0);
-                        if (b.Ratchet(i) == -sign)
-                        {
-                            Check(copy.Hit == -4 && copy.Arms[i].Extent == 0, $"wrong direction {number}/{i}");
-                            continue;
-                        }
-                        Check(copy.Arms[i].Extent > .001f, $"overlap {number}/{i}");
-                        if (number <= 2 || i == guide) Check(copy.Arms[i].Done, $"tutorial free turn {number}/{i}");
-                        if (sign == (b.Ratchet(i) == -1 ? -1 : 1) && copy.Arms[i].Done) free++;
-                    }
+                    Check(b.Ratchet(i) >= 0, $"clockwise arrow {number}/{i}");
+                    var copy = new Board(number - 1);
+                    copy.Move(i, Board.Tau, 0);
+                    Check(copy.Arms[i].Extent > .001f, $"overlap {number}/{i}");
+                    if (number <= 2 || i == guide) Check(copy.Arms[i].Done, $"tutorial free turn {number}/{i}");
+                    if (copy.Arms[i].Done) free++;
                 }
             }
             Check(free == openers[number - 1], $"opening choices {number} got {free}");
             b.Hint();
             Check(b.Progress == 0 && b.CanMove(b.Selected), $"hint {number}");
         }
-        void Park(int arm, int degrees)
+        void Solve(int number, params int[] taps)
         {
-            int remaining = b.IceRemaining;
-            var a = b.Arms[arm - 1];
-            float target = a.Angle + degrees * Mathf.Deg2Rad;
-            Check(b.Pick(a.Tip(a.Angle)) == arm - 1, $"park grip {b.Level+1}/{arm}");
-            var gesture = new ScraperDrag(a, a.Tip(a.Angle));
-            float start = a.Angle;
-            for (int j = 5; j <= Math.Abs(degrees); j += 5)
-                b.Move(arm - 1, gesture.Advance(a.Tip(start + j * Math.Sign(degrees) * Mathf.Deg2Rad)), 0);
-            Check(Mathf.Abs(a.Angle - target) < .001f, $"park {b.Level+1}/{arm} hit {b.Hit}");
-            Check(remaining == b.IceRemaining, $"partial turn changed ice {b.Level+1}");
-        }
-        void FinishOne(int n)
-        {
-            int id = Math.Abs(n) - 1;
-            var a = b.Arms[id];
-            Check(b.Pick(a.Tip(a.Angle)) == id, $"pick {b.Level+1}/{n}");
-            var gesture = new ScraperDrag(a, a.Tip(a.Angle));
-            float start = a.Angle;
-            bool keepChain = b.Chained && a != b.Chain.A && a != b.Chain.B;
-            int remaining = Math.Max(0, b.IceRemaining - 1);
-            float brokenAt = b.IceBrokenAt;
-            for (int j = 1; j <= 73 && !a.Done; j++)
-                b.Move(id, gesture.Advance(a.Tip(start + j * Math.Sign(n) * 5 * Mathf.Deg2Rad)), j);
-            Check(b.IceRemaining == remaining && b.Frozen == (remaining > 0), $"ice counter {b.Level+1}/{n}");
-            if (b.IceIndex >= 0)
+            StartLevel(number);
+            float now = 0;
+            foreach (int tap in taps)
             {
-                Check(float.IsPositiveInfinity(b.IceBrokenAt) == b.Frozen, $"ice timing {b.Level+1}/{n}");
-                if (b.Frozen)
+                int id = tap - 1;
+                var arm = b.Arms[id];
+                bool frozen = b.Frozen;
+                if (frozen) Check(!b.Tap(b.IceIndex), $"ice locked {number}");
+                bool linked = b.Chained && (arm == b.Chain.A || arm == b.Chain.B);
+                bool chained = b.Chained;
+                bool reverse = arm.ReverseNext;
+                float end = reverse ? arm.High - arm.Pitch : arm.Low + arm.Pitch;
+                if (number > 1 && b.Cleared == b.Arms.Length - 1)
+                    Check(arm.Moving && b.Selected == id, $"automatic last cutter {number}/{tap}");
+                else
+                    Check(b.Tap(id), $"start {number}/{tap}");
+                for (int frame = 0; arm.Moving && frame < 120; frame++)
                 {
-                    var ice = b.Arms[b.IceIndex];
-                    b.Move(b.IceIndex, Board.Tau, 0);
-                    Check(!b.CanMove(b.IceIndex) && ice.Extent == 0 && b.Pick(ice.Tip(ice.Angle)) == -1,
-                        $"still frozen {b.Level+1}");
+                    bool returning = arm.Recoiling;
+                    float angle = arm.Angle, progress = b.Progress;
+                    now += 1f / 60;
+                    b.AdvanceTurn(1f / 60, now);
+                    Check(returning ? b.Progress == progress : (reverse ? arm.Angle <= angle : arm.Angle >= angle) && b.Progress >= progress,
+                        $"tap direction {number}/{tap}");
                 }
-                else if (float.IsPositiveInfinity(brokenAt))
-                    Check(b.CanMove(b.IceIndex) && b.Selected == b.IceIndex, $"ice unlocked {b.Level+1}");
-                else Check(brokenAt == b.IceBrokenAt, $"ice broke twice {b.Level+1}");
+                Check(!arm.Moving && (arm.Done || b.Hit != -3), $"settled {number}/{tap}");
+                if (arm.Done)
+                    Check(!arm.Moving && Mathf.Abs(arm.Angle - end) < .0001f, $"last uncut sector {number}/{tap}");
+                else Check(arm.ReverseNext != reverse, $"reverse next tap {number}/{tap}");
+                Check(b.Chained == (chained && !(linked && arm.Done)), $"chain release {number}/{tap}");
+                if (frozen && !b.Frozen) Check(b.Selected == b.IceIndex && b.CanMove(b.IceIndex), $"ice unlocked {number}");
             }
-            Check(a.Done, $"finish {b.Level+1}/{n} hit {b.Hit}, extent {a.Extent * Mathf.Rad2Deg}");
-            Check(b.Chained == keepChain, $"chain release {b.Level+1}/{n}");
+            Check(b.Won && !b.Chained && Mathf.Approximately(b.Progress, 1), $"win {number}");
         }
-        void Sweep(params int[] order)
+
+        // One-based turn order, including the automatic last cutter.
+        Solve(1, 1, 2);
+        Solve(2, 1, 2, 3);
+        Solve(3, 1, 4, 3, 2);
+        Solve(3, 2, 1, 4, 3, 2); // Recover after the first collision.
+        Solve(4, 1, 6, 7, 5, 4, 3, 2, 3);
+        Solve(5, 3, 7, 5, 4, 6, 2, 1, 2);
+        Solve(6, 5, 3, 1, 2, 4, 6, 7, 9, 8);
+        Solve(7, 7, 6, 7, 4, 5, 3, 1, 3, 2, 4);
+        Solve(8, 8, 1, 2, 6, 4, 5, 3, 4, 9, 7, 9);
+        Solve(9, 2, 4, 5, 7, 10, 12, 11, 9, 11, 8, 6, 8, 3, 1, 3);
+        Solve(10, 2, 6, 4, 3, 1, 5);
+        Solve(11, 1, 3, 2, 6, 5, 4);
+        Solve(12, 1, 2, 3, 5, 4, 7, 8, 6, 8, 9);
+        Solve(13, 2, 4, 1, 6, 7, 5, 3, 5);
+        Solve(14, 2, 3, 6, 9, 7, 12, 13, 14, 11, 8, 5, 4, 1, 10, 11);
+        Solve(15, 1, 2, 6, 8, 9, 5, 3, 4, 6, 7);
+        Solve(16, 1, 2);
+        Solve(17, 2, 4, 5, 3, 1);
+        Solve(18, 3, 4, 2, 1, 7, 5, 6, 8, 6);
+        Solve(19, 1, 2, 3, 4, 3);
+        Solve(20, 6, 7, 8, 5, 3, 4, 2, 1, 9);
+        Solve(21, 1, 2, 3, 4);
+        Solve(22, 1, 2, 4, 6, 5, 3, 5, 7);
+        Solve(23, 4, 2, 7, 9, 5, 6, 8, 3, 1, 3);
+        Solve(24, 1, 2, 3, 4, 8, 6, 8, 5, 7, 5);
+        Solve(25, 1, 2, 4, 3, 5, 6, 8, 7, 9, 11, 10, 11);
+        Solve(26, 1, 2);
+        Solve(27, 4, 5, 1, 2, 1, 3, 2);
+        Solve(28, 1, 2, 6, 5, 3, 4, 7, 8);
+        Solve(29, 1, 4, 5, 2, 3, 2, 3, 4);
+        Solve(30, 5, 6, 4, 2, 1, 3, 10, 8, 7, 9, 10);
+
+        for (int i = 0; i < Campaign.Count; i++)
         {
-            foreach (int n in order) FinishOne(n);
+            var hinted = new Board(i);
+            float now = 0;
+            for (int j = 0; !hinted.Won && j < 3 * hinted.Arms.Length; j++)
+            {
+                hinted.Hint();
+                Check(hinted.Tap(hinted.Selected), $"hint tap {i + 1}");
+                for (int frame = 0; hinted.InMotion && frame < 120; frame++)
+                    hinted.AdvanceTurn(1f / 30, now += 1f / 30);
+            }
+            Check(hinted.Won, $"tap hints {i + 1}");
         }
-        void Finish(params int[] order)
-        {
-            Sweep(order);
-            Check(b.Won && !b.Chained && Mathf.Approximately(b.Progress, 1), $"win {b.Level + 1}");
-        }
-        // One-based arm IDs. Use negative numbers for counterclockwise turns.
-        StartLevel(1); Finish(1, 2);
-        StartLevel(1); Finish(-2, -1);
-        StartLevel(2); Finish(1, 2, 3);
-        StartLevel(2); Finish(-3, -2, -1);
-        StartLevel(3); Finish(1, 4, 3, 2);
-        StartLevel(4); Sweep(6, 7, 5, 4); Park(2, 65); Finish(1, 3, 2);
-        StartLevel(5); Sweep(7, 5, 3, 4, 6); Park(2, 55); Finish(1, 2);
-        StartLevel(6); Sweep(7, 9); Park(3, -90); Sweep(1, 2, 4, 5, 3); Park(8, -55); Finish(6, 8);
-        StartLevel(7); Park(3, 80); Sweep(1, 2, 4, 5, 3); Park(7, 55); Finish(6, 7);
-        StartLevel(8); Sweep(8, 1, 2, 4); Park(5, -45); Sweep(6, 5, 3); Park(9, 55); Finish(7, 9);
-        StartLevel(9); Sweep(2, 4, 5, 7); Park(3, 35); Sweep(1, 3); Park(8, 35);
-        Sweep(6, 8); Park(11, 45); Sweep(9, 11); Park(12, -60); Finish(10, 12);
-        StartLevel(10); Park(4, -65); Park(5, -90); Sweep(6, 4); Park(3, 45); Sweep(1, 5); Park(3, -45); Finish(2, 3);
-        StartLevel(11); Sweep(1); Park(3, -40); Sweep(2, 3); Park(5, -50); Finish(4, 6, 5);
-        StartLevel(12); Sweep(3); Park(2, -40); Sweep(1, 2, 5, 4); Park(8, 40); Sweep(6, 8);
-        Park(9, -40); Finish(7, 9);
-        StartLevel(13); Sweep(2, 6, 7, 5); Park(3, -40); Finish(1, 3, 4);
-        StartLevel(14); Sweep(14); Park(4, -40); Sweep(1); Park(3, -40); Sweep(2, 3); Park(5, 45);
-        Sweep(4, 6, 9, 7); Park(8, 40); Sweep(5); Park(11, 45); Sweep(10, 8, 11); Park(13, -40); Finish(12, 13);
-        StartLevel(15); Park(3, -40); Sweep(1); Park(4, 40); Sweep(2); Park(6, 60); Park(9, -55);
-        Sweep(8); Park(7, -65); Finish(9, 5, 6, 7, 3, 4);
-        StartLevel(16); Finish(1, -2);
-        StartLevel(17); Sweep(4, 5); Park(1, -70); Finish(2, -3, 1);
-        StartLevel(18); Sweep(3, 4); Park(2, -60); Sweep(1, 2); Park(8, 40); Sweep(6, 8);
-        Park(5, -40); Finish(-7, 5);
-        StartLevel(19); Sweep(1, 2); Park(3, 65); Finish(-4, 3);
-        StartLevel(20); Park(2, 45); Sweep(1); Park(8, -40); Sweep(6, -8, 5, 3, 4, 2); Park(9, -40);
-        Finish(7, 9);
-        StartLevel(21); Finish(2, 3, 1, 4);
-        StartLevel(22); Sweep(-1, 6, 2, 4); Park(5, 40); Finish(3, 5, 7);
-        StartLevel(23); Park(3, 50); Sweep(1); Park(6, 55); Sweep(8); Park(4, -40); Sweep(2, 4, 5, 6, 3);
-        Park(9, -40); Finish(7, 9);
-        StartLevel(24); Sweep(1, 2); Park(4, -40); Sweep(3, -4); Park(8, 40); Sweep(6, 8);
-        Park(7, 40); Finish(5, 7);
-        StartLevel(25); Sweep(9); Park(3, -40); Sweep(1, 2, 4, 3); Park(7, -40); Sweep(5, 7);
-        Park(8, -40); Sweep(-6, 8); Park(11, 40); Finish(10, 11);
-        StartLevel(26); Finish(1, 2);
-        StartLevel(27); Sweep(4, 5); Park(2, 25); Sweep(1); Park(3, 40); Finish(2, 3);
-        StartLevel(28); Sweep(1); Park(4, -20); Sweep(3, 2, 4); Park(5, -40); Sweep(6, 5);
-        Park(8, -40); Finish(7, 8);
-        StartLevel(29); Sweep(1); Park(3, 20); Sweep(2, 3); Park(5, -50); Finish(4, 5);
-        StartLevel(30); Park(4, 65); Sweep(2); Park(3, -60); Sweep(1, 3); Park(6, -20); Sweep(5, 6, 4);
-        Park(8, 50); Finish(7, 9, 10, 8);
     }
 
     [MenuItem("Rotate Carve/Check puzzles")]
     public static void Run()
     {
+        CheckCuttingSpeed();
+        CheckLastCutter();
         CheckCampaign();
         CheckMultiBladePaint();
-        CheckDrag();
+        CheckMowing();
+        CheckGrassPatterns();
+        CheckGrassCompletion();
+        CheckUntouchedCutter();
+        CheckTap();
+        CheckSimultaneousTaps();
+        CheckCombos();
         CheckMechanisms();
         var b = new Board(0, prototype: true);
         int hits = 0;

@@ -9,10 +9,11 @@ namespace RotateCarve
     {
         const int Rate = 44100;
         AudioSource effects, metal, rub;
-        AudioClip strike, thud, scrape, pop, chime, grain, ice;
-        AudioClip[] notes;
+        AudioClip strike, thud, rustle, pop, chime, grain, ice;
+        AudioClip[] notes, comboNotes;
+        float nextNoteAt;
         public bool Muted { get; private set; }
-        float fade;
+        float fade, targetPitch;
         AudioSource Source()
         {
             var s = gameObject.AddComponent<AudioSource>();
@@ -84,20 +85,33 @@ namespace RotateCarve
             pop = Tone(535, 775, .115f, .118f); chime = Tone(1140, 1350, .16f, .055f);
             grain = Tone(305, 147, .041f, .039f);
             notes = System.Array.ConvertAll(new float[] { 523, 659, 784, 1046 }, f => Tone(f, f, .38f, .052f));
+            // Pentatonic climb. Keep a separate clip per step so overlapping notes
+            // retain their pitch even when several cutters finish on the same frame.
+            comboNotes = System.Array.ConvertAll(new[] { 0, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33 },
+                semitone =>
+                {
+                    float hz = 392 * Pow(2, semitone / 12f);
+                    return Tone(hz, hz, .48f, .115f);
+                });
             var data = new float[Rate];
             float low = 0, band = 0, rough = 0;
             for (int i = 0; i < data.Length; i++)
             {
-                if (i % 348 == 0) rough = .1f + Random.value * Random.value;
-                low += .235f * band;
-                band += .235f * ((Random.value * 2 - 1) * rough - low - 1.45f * band);
-                data[i] = band;
+                if (i % 520 == 0) rough = .22f + Random.value * .55f;
+                low += .39f * band;
+                band += .39f * ((Random.value * 2 - 1) * rough - low - 1.45f * band);
+                // Three soft cutting pulses per revolution over a quiet motor tone.
+                float phase = Board.Tau * i / Rate;
+                float pulse = .72f + .28f * Cos(12 * phase);
+                float drive = .047f * Sin(108 * phase) + .018f * Sin(216 * phase);
+                data[i] = (band * .64f + low * .36f + drive) * pulse;
             }
-            scrape = Clip("Scraping", data);
-            rub.clip = scrape; rub.loop = true; rub.volume = 0; rub.Play();
+            rustle = Clip("Grass rustle", data);
+            rub.clip = rustle; rub.loop = true; rub.volume = 0; rub.Play();
         }
         public void ResetSounds()
         {
+            nextNoteAt = 0;
             StopAllCoroutines(); metal.Stop(); effects.Stop(); rub.volume = 0;
         }
         public void Toggle()
@@ -128,26 +142,36 @@ namespace RotateCarve
             effects.PlayOneShot(strike, .46f);
             effects.PlayOneShot(open ? chime : thud, 1.35f);
         }
-        public void Scratch(float n)
+        public void CutGrass(float n)
         {
             if (Muted || n < 3.4f) return;
-            rub.volume = Min(.61f, .12f + n / 680);
-            rub.pitch = (.69f + Clamp01(n / 950) * .57f) * Random.Range(.8f, 1.2f);
-            fade = Time.unscaledTime + .037f;
-            if (Random.value < .28f) effects.PlayOneShot(grain);
+            float rate = n / Max(.5f, Time.unscaledDeltaTime * 60);
+            targetPitch = .8f + Clamp01(rate / 650) * .45f;
+            rub.volume = Min(.66f, .16f + rate / 740);
+            fade = Time.unscaledTime + .055f;
         }
         void Update()
         {
-            if (Time.unscaledTime > fade && rub.volume > 0)
-                rub.volume = MoveTowards(rub.volume, 0, Time.unscaledDeltaTime * 5);
+            if (rub.volume <= 0) return;
+            bool coasting = Time.unscaledTime > fade;
+            rub.pitch = MoveTowards(rub.pitch, coasting ? .7f : targetPitch, Time.unscaledDeltaTime * 4);
+            if (coasting) rub.volume = MoveTowards(rub.volume, 0, Time.unscaledDeltaTime * 4);
         }
-        public void Complete(bool won) { if (!Muted) StartCoroutine(PlayFinish(won)); }
-        IEnumerator PlayFinish(bool won)
+        public void Complete(int count, bool won)
         {
-            effects.PlayOneShot(pop);
-            yield return new WaitForSecondsRealtime(.082f);
-            effects.PlayOneShot(chime);
+            if (Muted) return;
+            float now = Time.unscaledTime;
+            float start = Max(now, nextNoteAt);
+            nextNoteAt = start + .085f;
+            StartCoroutine(PlayFinish(count, won, start - now));
+        }
+        IEnumerator PlayFinish(int count, bool won, float delay)
+        {
+            if (delay > 0) yield return new WaitForSecondsRealtime(delay);
+            effects.PlayOneShot(pop, count == 1 ? .85f : .38f);
+            effects.PlayOneShot(comboNotes[Min(count, comboNotes.Length) - 1]);
             if (!won) yield break;
+            yield return new WaitForSecondsRealtime(.22f);
             foreach (var note in notes)
             {
                 yield return new WaitForSecondsRealtime(.1f);

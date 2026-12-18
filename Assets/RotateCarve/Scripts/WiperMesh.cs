@@ -4,7 +4,7 @@ using static UnityEngine.Mathf;
 
 namespace RotateCarve
 {
-    // Shared vertex layout for the wipers and chain. Height above the paint is -Z.
+    // Shared vertex layout for the wipers and chain. Height above the grass is -Z.
     internal abstract class HardwareMesh
     {
         readonly List<Vector3> vertices = new();
@@ -98,93 +98,153 @@ namespace RotateCarve
     // Local +X runs from the pivot to the tip.
     internal sealed class WiperMesh : HardwareMesh
     {
-        // Visual only. Inset the pad so its far edge stays at the old cap's reach.
-        public const float GripRadius = 9.5f;
+        // Keep the outer point of the curved knives at the end of the cutting radius.
+        public const float GripRadius = 19f, KnifePlane = 4.65f;
+        public const int RotorTeeth = 5;
+        // Mean height of the standing tips, measured from the XY board.
+        public const float GrassHeightScale = 1.02f, CanopyHeight = 57f * GrassHeightScale;
+        // The enamel sits above the long grass, the lower casing inside it.
+        public const float KnifeHeight = CanopyHeight * .705f;
+        public const float BodyHalfWidth = Board.Rail * 1.25f, PivotRadius = Board.Hub * 1.25f;
+        // Lift the drive housing separately from the cutting lips and knife plane.
+        const float BodyBase = 2.6f, BodyTop = 12f;
+        // Pick halfway from the cutting edge to the top of the rotor cap.
+        public const float RotorTop = 15.48f, TouchPlane = (KnifePlane + RotorTop) * .5f;
         public const float GripInset = GripRadius - Board.Rail;
+        public const int HeadCount = 12;
+        // The finishing bar has its own head size and spacing.
+        public const float MowerRadius = 16f, HeadSpacing = MowerRadius * 1.5f;
+        public const float MowerWidth = (HeadCount - 1) * HeadSpacing + 2 * MowerRadius;
+
+        // Lift the knife plane along the camera rays. The cutting edge keeps
+        // its projected position and dimensions relative to the ground mask.
+        public static void PlaceOnGrass(Transform model, Vector3 eye, Vector3 origin, float height, float scale, float depthScale)
+        {
+            float fraction = height / -eye.z;
+            float width = scale * (1 - fraction);
+            model.localPosition = Vector3.Lerp(origin, eye, fraction) + Vector3.forward * (KnifePlane * depthScale);
+            model.localScale = new Vector3(width, width, depthScale);
+        }
+
+        // Axles run down the centre of the bar. The knives turn below its
+        // underside (the highest point on a blade is 4.65 + .75).
+        public Mesh BuildMower()
+        {
+            const float width = MowerWidth;
+            Shadow(width, -HeadSpacing * .5f);
+            Part(-3, width + 3, 7.5f, 3, 5.7f, 6.7f, .65f, Rubber);
+            Part(-3, width + 3, 7, 3, 6.7f, 7.9f, .8f, Steel);
+            Part(-3, width + 3, 5.9f, 3, 7.9f, 10, 1.4f, Enamel);
+            for (int i = 0; i < HeadCount; i++)
+            {
+                float x = MowerRadius + i * HeadSpacing;
+                // Adjacent paths overlap. Stagger their cutting planes so the
+                // knives can pass each other without touching.
+                Rotor(x, i * .73f, covered: true, drop: (i & 1) * 1.4f);
+                Disc(4.25f, 10, 10.8f, .5f, Graphite, x);
+                Disc(3.45f, 10.8f, 12, .85f, Steel, x);
+                Part(-2.1f, 2.1f, .45f, .4f, 12, 12.15f, .1f, Rubber, .64f, x);
+                if (i == HeadCount - 1) continue;
+                float gap = x + HeadSpacing * .5f;
+                for (int j = -1; j <= 1; j++)
+                    Part(-2.9f, 2.9f, .88f, .8f, 10, 10.4f, .25f, Graphite,
+                        1.04f, gap + j * 4);
+            }
+            return Finish("Finishing mower");
+        }
 
         public Mesh Build(float length, bool includeHub = true)
         {
-            float r = Board.Rail, hub = Board.Hub;
             float gripX = length - GripInset;
-            Shadow(length, r);
-            // The two outer lips meet the paint at the limits of the collision capsule.
-            Part(0, length, 1.95f, 1, .25f, 1.65f, .3f, Graphite);
-            Lip(length, 1);
-            Lip(length, -1);
-            Part(0, length, 1.85f, 1, 1.55f, 3.35f, .52f, Enamel);
-            for (int i = 1; i <= 3; i++)
+            // Project the shadow just below the knives, where compressed grass
+            // can receive it. A patch below the housing would be buried in grass.
+            Shadow(gripX, BodyHalfWidth, KnifePlane - 1.2f);
+            Lip(gripX, 1);
+            Lip(gripX, -1);
+            Part(0, gripX, 5.85f, 2, BodyBase, 6.25f, .72f, Graphite);
+            Part(0, gripX, 5.54f, 1.9f, 6.18f, 7.22f, .44f, Steel);
+            Part(0, gripX, 5.08f, 1.8f, 7.18f, BodyTop, 1.35f, Enamel);
+            // Cluster the vents between the two bearings, even on short arms.
+            int vents = Clamp(FloorToInt((gripX - 21) / 6), 1, 5);
+            for (int i = 0; i < vents; i++)
             {
-                float x = Lerp(hub, gripX - GripRadius, i * .25f);
-                Disc(1.7f, 3.05f, 3.5f, .22f, Graphite, x);
-                Disc(1.48f, 3.46f, 4, .48f, Steel, x);
-                Part(-.88f, .88f, .22f, .18f, 3.99f, 4.06f, .05f, Rubber, .4f, x);
-                Part(-.88f, .88f, .22f, .18f, 3.99f, 4.08f, .05f, Rubber, .4f + PI * .5f, x);
+                float x = (gripX + 2) * .5f + (i - (vents - 1) * .5f) * 5.3f;
+                Part(-2.7f, 2.7f, .75f, .7f, BodyTop - .08f, BodyTop + .2f, .16f, Graphite, .85f, x);
             }
-
-            Grip(gripX);
-
-            // Only the first blade owns the shared screw.
-            if (!includeHub) return Finish("Scraper extension " + length);
-
-            // Stepped pivot, enamel bezel and slotted fastener.
-            Disc(hub, 0, 3.1f, .85f, Rubber);
-            Disc(hub - .45f, 3, 5.3f, .88f, Enamel);
-            Disc(6.05f, 5.25f, 5.58f, .26f, Graphite);
-            Disc(5.5f, 5.5f, 7.1f, 1.25f, Steel);
-            Part(-4.3f, 4.3f, .66f, .58f, 7.08f, 7.2f, .1f, Rubber, .64f);
-
-            return Finish("Double-sided scraper " + length);
+            Rotor(gripX);
+            if (includeHub)
+            {
+                // A flared foot, machined collar and recessed seat under the enamel.
+                Disc(PivotRadius + .8f, .1f, 3.7f, .72f, Rubber);
+                Disc(PivotRadius, 3.65f, 5.1f, .55f, Steel);
+                Disc(PivotRadius - .75f, 5f, 7.4f, .48f, Graphite);
+                Disc(PivotRadius - .5f, 7.3f, 12.3f, 1.28f, Enamel);
+                Disc(8.05f, 12.2f, 12.85f, .36f, Graphite);
+                Disc(7.15f, 12.8f, 15.1f, 1.55f, Steel);
+                Part(-5.08f, 5.08f, .91f, .85f, 15.06f, 15.26f, .15f, Rubber, .64f);
+            }
+            return Finish("Rotary mower " + length);
         }
 
-        void Grip(float x)
+        void Rotor(float x, float phase = 0, bool covered = false, float drop = 0)
         {
-            const int sides = 40;
-            var center = new Vector3(x, 0, 0);
-            var ivory = new Color32(255, 251, 232, 255);
-            int previous = -1;
-            // Revolve the profile from the outer skirt down into the finger cup.
-            // The enamel weight lets the recess stay darker in every selection state.
-            void Ring(float radius, float height, float tilt, float enamel, bool stripe = false)
+            // Each swept blade has a cambered back, a polished bevel and a dark underside.
+            // The shader turns just these vertices around x without a draw call per knife.
+            const int steps = 12, sides = 5;
+            int teeth = covered ? 3 : RotorTeeth;
+            for (int blade = 0; blade < teeth; blade++)
             {
                 int first = Count;
-                float radial = Sin(tilt * Deg2Rad), up = Cos(tilt * Deg2Rad);
-                for (int i = 0; i < sides; i++)
+                for (int i = 0; i <= steps; i++)
                 {
-                    float angle = i * Board.Tau / sides;
-                    var dir = new Vector3(Cos(angle), Sin(angle), 0);
-                    Vertex(center + dir * radius + Vector3.back * height,
-                        dir * radial + Vector3.back * up, stripe ? ivory : Rubber, new Vector2(enamel, 0));
-                    if (previous < 0) continue;
-                    int next = (i + 1) % sides;
-                    Triangle(previous + i, first + i, previous + next);
-                    Triangle(previous + next, first + i, first + next);
+                    float t = (float)i / steps;
+                    float a = phase + blade * Board.Tau / teeth + (covered ? .88f : .70f) * t * t;
+                    float radius = Lerp(4.2f, covered ? MowerRadius : GripRadius, t);
+                    float width = .05f + (1 - t * t) * (3.1f + 1.3f * Sin(t * PI));
+                    // Broader shoulders, with the tip raked down into the canopy.
+                    if (!covered) width = .12f + (1 - t * t * t) * (3.14f + 1.95f * Sin(t * PI));
+                    float rake = covered ? 0 : 1.65f * t * t;
+                    Vector3 radial = new(Cos(a), Sin(a), 0);
+                    Vector3 tangent = new(-radial.y, radial.x, 0);
+                    Vector3 center = new Vector3(x, 0, -KnifePlane + drop + rake) + radial * radius;
+                    void Edge(float offset, float height, float slope, byte shade)
+                    {
+                        var normal = (Vector3.back + tangent * slope).normalized;
+                        Vertex(center + tangent * (offset * width) + Vector3.back * height,
+                            normal, new Color32(shade, shade, 255, 255), new Vector2(x, -2));
+                    }
+                    Edge(-1, -.38f, -4, 75);
+                    Edge(-1, .22f, -.75f, 175);
+                    Edge(-.48f, .75f, -.16f, covered ? (byte)215 : (byte)195);
+                    Edge(.57f, .61f, .15f, 240);
+                    Edge(1, -.20f, .88f, 255);
+                    if (i == 0) continue;
+                    for (int j = 0; j < sides; j++)
+                    {
+                        int prev = first + (i - 1) * sides;
+                        int b = prev + j, c = prev + (j + 1) % sides;
+                        Triangle(b, c, b + sides);
+                        Triangle(c, c + sides, b + sides);
+                    }
                 }
-                previous = first;
             }
-
-            Ring(GripRadius, .15f, 90, .15f);
-            Ring(GripRadius, 4.65f, 90, .85f);
-            Ring(9.15f, 5.65f, 48, 1);
-            Ring(8.35f, 6.1f, 12, 1);
-            Ring(7.7f, 6.15f, 0, 1);
-            Ring(7.5f, 6.15f, 0, 0, true);
-            Ring(6.25f, 6.15f, 0, 0, true);
-            Ring(6.05f, 6.1f, -22, .9f);
-            Ring(5.55f, 5.65f, -55, .58f);
-            Ring(4.6f, 4.65f, -34, .78f);
-            Ring(2.8f, 4.05f, -12, .94f);
-            int middle = Count;
-            Vertex(center + Vector3.back * 3.8f, Vector3.back, Rubber, Vector2.right);
-            for (int i = 0; i < sides; i++)
-                Triangle(middle, previous + (i + 1) % sides, previous + i);
+            Disc(6.65f, .12f, 4.55f, .7f, Graphite, x);
+            Disc(7.2f, 4.55f, 6.25f, .64f, Steel, x);
+            if (covered) return;
+            Disc(8.35f, 6.24f, 9.85f, .72f, Graphite, x);
+            Disc(8.15f, 9.8f, 10.65f, .36f, Steel, x);
+            Disc(7.9f, 10.58f, 12.85f, 1.15f, Enamel, x);
+            Disc(5.15f, 12.8f, 13.28f, .32f, Rubber, x);
+            Disc(4.5f, 13.25f, 14.78f, .92f, Enamel, x);
+            Disc(2.05f, 14.72f, RotorTop, .55f, Steel, x);
         }
 
         void Lip(float length, int side)
         {
             // Cross section measured from the central rail. Negative Z is up.
-            float r = Board.Rail;
-            Vector2[] profile = { new(1.3f, 1.84f), new(3.8f, 1.32f), new(r - .58f, .88f),
-                new(r, .22f), new(r, 0), new(r - .7f, .16f), new(1.3f, .75f) };
+            const float r = BodyHalfWidth;
+            Vector2[] profile = { new(1.6f, 4.2f), new(4.75f, 3.55f), new(r - .78f, 2.1f),
+                new(r, .36f), new(r, 0), new(r - .82f, .23f), new(1.6f, 1.15f) };
             for (int i = 0; i < profile.Length; i++)
             {
                 var a = profile[i];
@@ -202,15 +262,15 @@ namespace RotateCarve
         }
 
         // A ground plane patch for the soft contact shadow. The shader receives the capsule sizes.
-        void Shadow(float length, float radius)
+        void Shadow(float length, float radius, float height = -.1f)
         {
             var dims = new Vector2(length, radius);
             var tint = new Color32(0, 0, 0, 0);
-            float margin = Board.Hub + 9;
-            Vertex(new Vector3(-margin, -margin, .1f), Vector3.back, tint, dims);
-            Vertex(new Vector3(-margin, margin, .1f), Vector3.back, tint, dims);
-            Vertex(new Vector3(length + margin, margin, .1f), Vector3.back, tint, dims);
-            Vertex(new Vector3(length + margin, -margin, .1f), Vector3.back, tint, dims);
+            float margin = GripRadius + 13;
+            Vertex(new Vector3(-margin, -margin, -height), Vector3.back, tint, dims);
+            Vertex(new Vector3(-margin, margin, -height), Vector3.back, tint, dims);
+            Vertex(new Vector3(length + margin, margin, -height), Vector3.back, tint, dims);
+            Vertex(new Vector3(length + margin, -margin, -height), Vector3.back, tint, dims);
             Triangle(0, 1, 2);
             Triangle(0, 2, 3);
         }

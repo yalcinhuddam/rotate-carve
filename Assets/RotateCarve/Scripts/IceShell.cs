@@ -47,11 +47,14 @@ namespace RotateCarve
             if (length == arm.Radius) return;
             length = arm.Radius;
             shards.Clear(); shape.Clear(); colors.Clear(); indices.Clear();
-            var outline = new List<Vector2> {
-                new(-11,-4), new(-7,-10), new(0,-11.5f), new(length+3,-8),
-                new(length+8,-4), new(length+8,4), new(length+3,8),
-                new(0,11.5f), new(-7,10), new(-11,4)
-            };
+            // The end of the shell must wrap the full sweep of the rotor.
+            var outline = new List<Vector2> { new(-13,-5), new(-9,-11), new(0,-13) };
+            var axle = new Vector2(length - WiperMesh.GripInset, 0);
+            for (int i = -4; i <= 4; i++)
+                outline.Add(axle + Board.Direction(i * PI / 8) * (WiperMesh.GripRadius + 2));
+            outline.Add(new Vector2(0, 13));
+            outline.Add(new Vector2(-9, 11));
+            outline.Add(new Vector2(-13, 5));
             var sites = new List<Vector2>();
             var random = new System.Random(31);
             float Noise() => (float)random.NextDouble() - .5f;
@@ -70,21 +73,21 @@ namespace RotateCarve
                 foreach (var p in cell) center += p;
                 center /= cell.Count;
                 var shard = new Shard {
-                    start = shape.Count, center = new Vector3(center.x, center.y, -7),
+                    start = shape.Count, center = new Vector3(center.x, center.y, -10),
                     velocity = new Vector3(Noise() * 220, 62 + Noise() * 145, -35 - Noise() * 44),
                     spin = new Vector3(Noise(), Noise(), Noise()) * 1050
                 };
-                var top = new Vector3(center.x, center.y, -11.5f + Noise() * 2);
+                var top = new Vector3(center.x, center.y, -17.8f + Noise() * 2);
                 var bottom = new Vector3(center.x, center.y, -2);
                 for (int i = 0; i < cell.Count; i++)
                 {
                     Vector2 a = cell[i], b = cell[(i + 1) % cell.Count];
                     Vector3 Rim(Vector2 p, float scale, float z)
                         => new(center.x + (p.x - center.x) * scale, center.y + (p.y - center.y) * scale, z);
-                    var u = Rim(a, .78f, -9.4f);
-                    var v = Rim(b, .78f, -9.4f);
-                    var q = Rim(a, .98f, -7.7f);
-                    var r = Rim(b, .98f, -7.7f);
+                    var u = Rim(a, .78f, -16.4f);
+                    var v = Rim(b, .78f, -16.4f);
+                    var q = Rim(a, .98f, -12f);
+                    var r = Rim(b, .98f, -12f);
                     Face(top, u, v, Color.Lerp(new Color32(56,156,217,104), new Color32(185,245,255,169), Noise()+.5f));
                     Face(u, q, r, new Color32(93,184,242,205));
                     Face(u, r, v, new Color32(233,255,255,240));

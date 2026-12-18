@@ -1,101 +1,100 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using static UnityEngine.Mathf;
 
 namespace RotateCarve
 {
-    // One pointer gesture. The target keeps following the pointer even at a stop.
-    public struct ScraperDrag
-    {
-        readonly Board.Arm arm;
-        float target;
-        float? previousAngle;
-
-        public ScraperDrag(Board.Arm arm, Vector2 point)
-        {
-            this.arm = arm;
-            target = arm.Angle;
-            Vector2 offset = point - arm.Origin;
-            previousAngle = offset.sqrMagnitude > 0 ? Atan2(offset.y, offset.x) : null;
-        }
-
-        public float Advance(Vector2 point)
-        {
-            Vector2 offset = point - arm.Origin;
-            if (offset.sqrMagnitude == 0)
-            {
-                // There is no direction at the exact pivot.
-                previousAngle = null;
-                return 0;
-            }
-            float angle = Atan2(offset.y, offset.x);
-            float delta = angle - (previousAngle ?? angle);
-            previousAngle = angle;
-            if (delta > PI) delta -= Board.Tau;
-            if (delta <= -PI) delta += Board.Tau;
-
-            float pending = target - arm.Angle;
-            target += delta * Clamp01(offset.magnitude / (.85f * arm.Radius));
-            float remaining = target - arm.Angle;
-            // Obstacles are stationary during a drag. Don't replay the same impact.
-            if (Abs(pending) > 1e-6f && pending * remaining > 0) return 0;
-            return remaining;
-        }
-    }
-
     public sealed class RotateCarveGame : MonoBehaviour
     {
-        public Texture2D paint;
-        public Texture2D[] paintings;
-        public Shader restoration, wiperShader, curlShader, iceShader;
-        [Header("Scraped Background")]
-        [SerializeField] bool showPaintings;
-        [SerializeField, ColorUsage(false)] Color backgroundColor = new Color32(16, 36, 73, 255);
+        [SerializeField] Camera fieldCamera;
+        [SerializeField, Range(28, 52)] float cameraTilt = 34;
+        [SerializeField, Range(15, 30)] float verticalFov = 23;
+        public Texture2D grass, shortGrass, tapHand, lawnMotif;
+        public Shader restoration, wiperShader, iceShader;
 #if UNITY_EDITOR
         [Header("Editor preview (Play Mode)")]
         [SerializeField] bool prototypeBoards;
         [SerializeField, Min(1)] int startLevel = 1;
 #endif
         [Header("3D Model Scale")]
-        [Tooltip("Görsel ölçek. X uzunluk, Y genişlik, Z yükseklik. Kazıma ve çarpışma ölçülerini değiştirmez.")]
+        [Tooltip("Görsel ölçek. X uzunluk, Y genişlik, Z yükseklik. Kesim ve çarpışma ölçülerini değiştirmez.")]
         [SerializeField] Vector3 wiperScale = Vector3.one;
         [Tooltip("Zincirin iki bağlantı noktasının ortasına göre görsel ölçeği. Çarpışma eğrisini değiştirmez.")]
         [SerializeField] Vector3 chainScale = Vector3.one;
         public Board Puzzle { get; private set; }
         public CarveSound Sound { get; private set; }
-        static readonly string[] Titles = { "Yıldızlı Gece", "İnci Küpeli Kız", "Öpücük" };
-        static readonly string[] Credits = { "Vincent van Gogh · 1889", "Johannes Vermeer · yaklaşık 1665", "Gustav Klimt · 1907–1908" };
-        static readonly Vector2[] Focus = { new(.79f, .5f), new(.5f, .2f), new(.5f, .5f) };
         static readonly string[] PrototypeNames = { "Temel", "Zincir", "Gergin zincir", "Buz", "Dişliler",
             "Düğme ve bariyer", "Altın anahtar", "Tek yön", "Kilit halkası", "Mıknatıslı uçlar", "Raylı vida", "Çoklu zincir" };
         const string SaveKey = "RotateCarve.Campaign";
-        const float ContinueAfter = 1.15f;
+        const float SweepDelay = .17f, SweepDuration = 2.6f;
+        const float SweepEnd = SweepDelay + SweepDuration, ContinueAfter = SweepEnd + .1f;
         WiperView wipers;
         RectTransform root, hud, menu;
         Canvas canvas;
         Font font;
-        Material layer;
+        GrassField field;
         PaintMask mask;
         Chips chips;
+        // Simultaneous turns can take several physics steps per frame.
+        // Keep only the latest contact for each blade, including linked arms.
+        readonly Dictionary<(Board.Arm, int), int> edgeSlots = new(GrassField.MaxEdges);
+        readonly Vector4[] cuttingEdges = new Vector4[GrassField.MaxEdges];
+        int edgeFrame = -1;
+        float bendUntil;
+        const float BendDuration = .18f;
+
+        void BendGrass(Board.Arm arm, int blade, float from, float to)
+        {
+            if (edgeFrame != Time.frameCount)
+            {
+                edgeFrame = Time.frameCount;
+                edgeSlots.Clear();
+            }
+            if (!edgeSlots.TryGetValue((arm, blade), out int slot))
+            {
+                slot = edgeSlots.Count;
+                if (slot >= cuttingEdges.Length) return;
+                edgeSlots.Add((arm, blade), slot);
+            }
+            // Orient the segment so its left normal always points into fresh grass.
+            Vector2 start = arm.Origin, end = arm.Tip(to);
+            if (to < from) (start, end) = (end, start);
+            cuttingEdges[slot] = new Vector4(start.x, start.y, end.x, end.y);
+            bendUntil = Time.unscaledTime + BendDuration;
+        }
+
         Text title, message, volume, iceCount;
         int displayedIce;
         float icePulseAt;
         Pill iceBadge, pause;
         CanvasGroup notice, stageTag;
+        sealed class ComboBadge
+        {
+            public RectTransform Rect;
+            public CanvasGroup Group;
+            public Text Multiplier;
+            public Vector2 Origin;
+            public float Started;
+        }
+        readonly System.Collections.Generic.List<ComboBadge> comboBadges = new();
+        const float ComboLifetime = .9f;
+        Board.Arm previousFinish;
+        float comboAt = float.NegativeInfinity;
+        Matrix4x4 restingProjection;
+        float zoom, zoomAtFinish;
         TurnGuide guide;
         float noticeUntil, stageUntil;
         bool ExpandedBoard => !Puzzle.IsPrototype;
-        int drag = -1, pointer = -1;
-        enum Grip { Arm, Ring, Screw }
+        int pointer = -1;
+        enum Grip { None, Ring, Screw }
         Grip grip;
         float gripOffset;
-        ScraperDrag gesture;
-        float nextKey;
         bool dirty;
         Rect safe;
         Vector2 screen;
+        float fittedTilt, fittedFov;
         int Count => Puzzle.IsPrototype ? PrototypeNames.Length : Campaign.Count;
-        int ArtIndex => Puzzle.Level % Titles.Length;
         static Color Hex(string hex) { ColorUtility.TryParseHtmlString("#" + hex, out var c); return c; }
 
         static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
@@ -137,12 +136,14 @@ namespace RotateCarve
             return p;
         }
 
-        // Fit the full turning circles in the safe area. The paint extends underneath
+        // Fit the full turning circles in the safe area. The grass extends underneath
         // the system bars. Camera, touch input and cut mask use the same transform.
         void Layout() => FitScreen(new Vector2(Screen.width, Screen.height), Screen.safeArea);
 
         void FitScreen(Vector2 size, Rect safeArea)
         {
+            fittedTilt = cameraTilt;
+            fittedFov = verticalFov;
             screen = size;
             safe = safeArea;
             if (safe.width < 1 || safe.height < 1) safe = new Rect(Vector2.zero, screen);
@@ -159,45 +160,74 @@ namespace RotateCarve
                 hi = Vector2.Max(hi, arm.Origin + reach);
             }
             if (Puzzle.IsPrototype) { lo = Vector2.zero; hi = Vector2.one * Board.Width; }
-            Vector2 span = hi - lo, mid = (hi + lo) * .5f;
-            // Campaign boards use temporary labels and can reach the safe edges.
-            float verticalPadding = ExpandedBoard ? 10 : 58;
-            float zoom = Min((Min(units.x, 370) - 8) / span.x, (units.y - verticalPadding) / span.y);
-            // A single introductory arm should not be magnified to fill the whole width.
-            if (Puzzle.Arms.Length == 1) zoom = Min(zoom, 1.1f);
             dirty = true;
-            root.localScale = Vector3.one * zoom;
-            root.anchoredPosition = center + new Vector2(-mid.x, mid.y) * zoom;
-            Vector2 window = screen / (canvas.scaleFactor * zoom);
-            Vector2 topLeft = new Vector2(-root.anchoredPosition.x, root.anchoredPosition.y) / zoom - window * .5f;
-            layer.SetVector("_Window", new Vector4(window.x / Board.Width, window.y / Board.Height,
-                topLeft.x / Board.Width, topLeft.y / Board.Height));
+            float verticalPadding = ExpandedBoard ? 10 : 58;
+            Vector2 room = new(Min(units.x, 380) - 4, units.y - verticalPadding);
+            field.Fit(Puzzle, new Rect(lo, hi - lo), screen / canvas.scaleFactor, center, room, cameraTilt, verticalFov);
+            restingProjection = fieldCamera.projectionMatrix;
+            zoom = 0;
+            wipers.Fit(fieldCamera);
+            if (guide.enabled) guide.SetVerticesDirty();
+            if (Puzzle.Frozen) PositionIceBadge();
+        }
+
+        // The HUD stays in screen space. Project gameplay markers onto that same canvas.
+        Vector2 Project(Vector2 p)
+        {
+            Vector3 uv = fieldCamera.WorldToViewportPoint(new Vector3(p.x, -p.y, 0));
+            return new Vector2(uv.x * screen.x, (uv.y - 1) * screen.y) / canvas.scaleFactor;
+        }
+
+        void PositionIceBadge()
+        {
+            var arm = Puzzle.Arms[Puzzle.IceIndex];
+            var middle = arm.Blades > 1 ? arm.Origin : (arm.Origin + arm.Tip(arm.Angle)) * .5f;
+            iceBadge.rectTransform.anchoredPosition = Project(middle) + new Vector2(-9, 10);
         }
 
         void BuildInterface()
         {
+            // A scene already open during a script reload can predate the camera field.
+            if (!fieldCamera) fieldCamera = Camera.main;
+            if (!fieldCamera)
+            {
+                fieldCamera = new GameObject("Grass Camera").AddComponent<Camera>();
+                fieldCamera.transform.SetParent(transform, false);
+            }
+#if UNITY_EDITOR
+            // Keep an older in-memory scene playable without overwriting Inspector edits.
+            const string art = "Assets/RotateCarve/Art/";
+            if (!grass) grass = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "Grass.png");
+            if (!lawnMotif) lawnMotif = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "Archive/GrassMotifs/Bunny.png");
+            if (!tapHand) tapHand = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "TapHand.png");
+            if (!shortGrass) shortGrass = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(art + "ShortGrass.png");
+#endif
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             var ui = new GameObject("Sır Altı", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
             ui.transform.SetParent(transform, false);
             canvas = ui.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             mask = new PaintMask();
-            layer = new Material(restoration);
-            layer.SetTexture("_CutTex", mask.Texture);
-            var paper = Box(ui.transform, "Paint", 0, 0, 0, 0).gameObject.AddComponent<RawImage>();
-            paper.rectTransform.anchorMin = Vector2.zero;
-            paper.rectTransform.anchorMax = Vector2.one;
-            paper.texture = paint;
-            paper.material = layer;
-            paper.raycastTarget = false;
-            root = Box(ui.transform, "Board", 0, 0, Board.Width, Board.Height);
-            root.anchorMin = root.anchorMax = Vector2.one * .5f;
-            wipers = new WiperView(transform, wiperShader, curlShader, iceShader, paint, mask);
-            Image("Wipers", wipers.Texture, 0, 0, Board.Width, Board.Height);
+            field = new GrassField(transform, fieldCamera, restoration, wiperShader, mask, grass, shortGrass, lawnMotif);
+            root = Box(ui.transform, "Board", 0, 0, 0, 0);
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            wipers = new WiperView(transform, wiperShader, iceShader);
+            var overlay = Image("Puzzle fixtures", wipers.Texture, 0, 0, 0, 0).rectTransform;
+            overlay.anchorMin = Vector2.zero;
+            overlay.anchorMax = Vector2.one;
             chips = Box(root, "Chips", 0, 0, Board.Width, Board.Height).gameObject.AddComponent<Chips>();
             chips.raycastTarget = false;
+            chips.Bind(field, fieldCamera);
+            chips.Project = Project;
             guide = Box(root, "First turn", 0, 0, Board.Width, Board.Height).gameObject.AddComponent<TurnGuide>();
             guide.raycastTarget = false;
+            guide.Project = Project;
+            var hand = Box(guide.transform, "Tap hand", 0, 0, 60, 60).gameObject.AddComponent<RawImage>();
+            hand.texture = tapHand;
+            hand.raycastTarget = false;
+            hand.rectTransform.pivot = new Vector2(.414f, .91f); // Fingertip
+            guide.Hand = hand;
             iceBadge = Shape(root, "Ice counter", 0, 0, 18, 18, 6, "163e63");
             iceBadge.Border = Hex("eafbff");
             iceCount = Label("", 0, 0, 18, 18, 14, "ffffff", TextAnchor.MiddleCenter, iceBadge.transform);
@@ -211,6 +241,7 @@ namespace RotateCarve
             title.resizeTextForBestFit = true;
             title.resizeTextMinSize = 10;
             title.resizeTextMaxSize = 13;
+            comboBadges.Clear();
             pause = Button(hud, "II", 276, 6, 35, 35, () => ShowMenu(true));
             var banner = Shape(hud, "Prompt", 15, -48, 290, 42, 18, "10383de8");
             banner.rectTransform.anchorMin = banner.rectTransform.anchorMax = Vector2.zero;
@@ -231,10 +262,108 @@ namespace RotateCarve
                 volume.text = Sound.Muted ? "Ses kapalı" : "Ses açık";
             }).GetComponentInChildren<Text>();
         }
+        ComboBadge GetComboBadge()
+        {
+            foreach (var item in comboBadges)
+                if (!item.Rect.gameObject.activeSelf) return item;
+
+            var pill = Shape(root, "Combo", 0, 0, 136, 36, 18, "103c3f");
+            pill.Border = Hex("ffed99");
+            pill.Shadow = true;
+            var rect = pill.rectTransform;
+            rect.pivot = Vector2.one * .5f;
+            var group = pill.gameObject.AddComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            Label("Combo", 5, 0, 78, 36, 19, "fff8da", TextAnchor.MiddleCenter, rect);
+            var badge = Shape(rect, "Multiplier", 84, 4, 48, 28, 14, "ffcf42");
+            var multiplier = Label("", 0, 0, 48, 28, 20, "133c36", TextAnchor.MiddleCenter, badge.transform);
+            for (int i = 0; i < 2; i++)
+            {
+                var diamond = Shape(rect, "Glint", i == 0 ? -14 : 146, 15, 7, 7, 1, "ffe477");
+                diamond.rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
+            }
+            var created = new ComboBadge { Rect = rect, Group = group, Multiplier = multiplier };
+            comboBadges.Add(created);
+            return created;
+        }
+
+        void FinishCutter(Board.Arm arm)
+        {
+            dirty = true;
+            int count = Puzzle.ComboCount;
+            Sound.Complete(count, Puzzle.Won);
+            if (count >= 2)
+            {
+                if (count == 2 && arm.Removed - previousFinish.Removed < .29f)
+                    chips.ComboBurst(previousFinish, count);
+                chips.ComboBurst(arm, count);
+                var badge = GetComboBadge();
+                badge.Origin = arm.Origin;
+                badge.Started = arm.Removed;
+                badge.Multiplier.text = "x" + count;
+                badge.Rect.gameObject.SetActive(true);
+                comboAt = arm.Removed;
+                zoomAtFinish = zoom;
+            }
+            if (arm.stoppedByImpact) noticeUntil = 0;
+            previousFinish = arm;
+        }
+
+        void RenderComboBadges(float now)
+        {
+            // Project each finish separately so rapid combos can float up together.
+            foreach (var badge in comboBadges)
+            {
+                if (!badge.Rect.gameObject.activeSelf) continue;
+                float t = (now - badge.Started) / ComboLifetime;
+                if (t >= 1)
+                {
+                    badge.Rect.gameObject.SetActive(false);
+                    continue;
+                }
+
+                float pop = Sin(PI * Clamp01(t * 4));
+                float fade = SmoothStep(0, 1, (t - .52f) / .48f);
+                badge.Group.alpha = menu.gameObject.activeSelf ? 0 : 1 - fade;
+                badge.Rect.localScale = Vector3.one * (.66f + .055f * pop - .04f * fade);
+                Vector2 p = Project(badge.Origin);
+                // Keep the glints and shadow inside the device safe area.
+                float scale = canvas.scaleFactor;
+                p.x = Clamp(p.x, safe.xMin / scale + 60, safe.xMax / scale - 60);
+                float top = (safe.yMax - screen.y) / scale - 16;
+                p.y = Clamp(p.y, (safe.yMin - screen.y) / scale + 16, top);
+                p.y += Min(36, top - p.y) * (1 - (1 - t) * (1 - t));
+                badge.Rect.anchoredPosition = p;
+            }
+        }
+
+        void RenderComboZoom(float now)
+        {
+            float age = now - comboAt;
+            float impulse = 0;
+            if (age < .315f)
+            {
+                float peak = Min(.018f, .006f + .002f * Puzzle.ComboCount);
+                impulse = age < .075f ? SmoothStep(zoomAtFinish, peak, age / .075f)
+                    : SmoothStep(peak, 0, (age - .075f) / .24f);
+            }
+
+            // Use the same projection for the meadow, cutter overlay and input rays.
+            if (zoom == impulse) return;
+            zoom = impulse;
+            var projection = restingProjection;
+            projection.m00 *= 1 + zoom;
+            projection.m11 *= 1 + zoom;
+            fieldCamera.projectionMatrix = projection;
+            wipers.Fit(fieldCamera);
+            if (Puzzle.Frozen) PositionIceBadge();
+        }
+
         void ShowMenu(bool open)
         {
-            drag = pointer = -1;
+            ReleaseGrip();
             menu.gameObject.SetActive(open);
+            guide.gameObject.SetActive(!open);
             pause.gameObject.SetActive(!open && !Puzzle.Won);
         }
         void PlaceNotice(bool atTop, bool compact = false)
@@ -270,6 +399,32 @@ namespace RotateCarve
         }
 
 #if UNITY_EDITOR
+        // Unity restores the scene objects on a script reload, but the board,
+        // its callbacks and the GPU wrappers are managed objects lost on reload.
+        int reloadLevel;
+        bool rebuildAfterReload;
+
+        void BeforeReload()
+        {
+            if (Puzzle == null) return;
+            reloadLevel = Puzzle.Level;
+            rebuildAfterReload = true;
+            ReleaseViews();
+            Destroy(canvas.gameObject);
+        }
+
+        void OnEnable()
+        {
+            if (!Application.isPlaying) return;
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
+            if (!rebuildAfterReload) return;
+            rebuildAfterReload = false;
+            BuildInterface();
+            Load(reloadLevel);
+        }
+
+        void OnDisable() => UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= BeforeReload;
+
         [ContextMenu("Seçili bölümü yükle (Play Mode)")]
         void Preview()
         {
@@ -279,7 +434,8 @@ namespace RotateCarve
 #endif
         public void Load(int level)
         {
-            Sound.ResetSounds(); chips.Clear(); drag = pointer = -1;
+            edgeSlots.Clear();
+            Sound.ResetSounds(); chips.Clear(); ReleaseGrip();
             displayedIce = 0;
             icePulseAt = float.NegativeInfinity;
 #if UNITY_EDITOR
@@ -287,6 +443,11 @@ namespace RotateCarve
 #else
             Puzzle = new Board(level);
 #endif
+            Puzzle.IsAreaCleared = arm =>
+            {
+                RefreshMask();
+                return mask.Covers(arm);
+            };
             Puzzle.Carved += (arm, a, b) =>
             {
                 dirty = true;
@@ -294,25 +455,32 @@ namespace RotateCarve
                 for (int blade = 0; blade < arm.Blades; blade++)
                 {
                     float offset = blade * arm.Pitch;
-                    int count = chips.Sweep(arm, a + offset, b + offset);
-                    wipers.Sweep(Puzzle, arm, blade, a + offset, b + offset, count);
-                    fresh += count;
+                    int cut = chips.Sweep(arm, a + offset, b + offset);
+                    if (cut > 0) BendGrass(arm, blade, a + offset, b + offset);
+                    fresh += cut;
                 }
-                Sound.Scratch(fresh * .68f);
+                Sound.CutGrass(fresh * .68f);
             };
             Puzzle.RailStroke += (arm, from, to) =>
             {
                 mask.TrackStroke(Puzzle, arm, from, to);
                 dirty = true;
             };
-            Puzzle.Impact += (a, b, d) => Sound.OnImpact(Puzzle, a, b, d);
-            Puzzle.Finished += Sound.Complete;
+            Puzzle.Impact += (a, b, d) =>
+            {
+                Sound.OnImpact(Puzzle, a, b, d);
+                chips.Spark(Puzzle.Contact);
+            };
+            Puzzle.ToothClick += Sound.Click;
+            foreach (var badge in comboBadges) badge.Rect.gameObject.SetActive(false);
+            previousFinish = null;
+            comboAt = float.NegativeInfinity;
+            Puzzle.Finished += FinishCutter;
             Layout();
             ShowMenu(false);
             ShowNotice(Puzzle.Message, opening: true);
             stageUntil = Time.unscaledTime + 2.1f;
-            guide.enabled = !Puzzle.IsPrototype && Campaign.GuideArm(level) >= 0;
-            if (guide.enabled) guide.Bind(Puzzle.Arms[Puzzle.Selected]);
+            guide.Bind(Puzzle);
             title.text = Puzzle.IsPrototype ? "Test · " + PrototypeNames[level] : "Bölüm " + (level + 1) + "  ·  " + Campaign.Get(level).Name;
             dirty = true; Refresh(); Render();
         }
@@ -329,66 +497,87 @@ namespace RotateCarve
                     displayedIce = b.IceRemaining;
                     iceCount.text = displayedIce.ToString();
                 }
-                var arm = b.Arms[b.IceIndex];
-                var middle = arm.Blades > 1 ? arm.Origin : (arm.Origin + arm.Tip(arm.Angle)) * .5f;
-                iceBadge.rectTransform.anchoredPosition = new Vector2(middle.x - 9, -middle.y + 10);
+                PositionIceBadge();
             }
-            if (guide.enabled && b.Progress > 0) guide.enabled = false;
+            if (guide.enabled) guide.Refresh(b);
             if (b.Won)
             {
                 pause.gameObject.SetActive(false);
                 PlaceNotice(false);
-                title.text = showPaintings ? Titles[ArtIndex] : "Bölüm " + (b.Level + 1) + " tamamlandı!";
-                message.text = (showPaintings ? Credits[ArtIndex] + "\n" : "") +
-                    (b.Level == Count - 1 ? "Başa dönmek için dokun" : "Devam etmek için dokun");
+                title.text = "Bölüm " + (b.Level + 1) + " tamamlandı!";
+                message.text = b.Level == Count - 1 ? "Başa dönmek için dokun" : "Devam etmek için dokun";
 #if !UNITY_EDITOR
                 PlayerPrefs.SetInt(SaveKey, (b.Level + 1) % Count);
                 PlayerPrefs.Save();
 #endif
             }
-            else if (b.Hit != -3 || b.IsPrototype || b.IceBrokenAt == Time.unscaledTime)
+            else if (b.HitAt == Time.unscaledTime || b.IsPrototype || b.IceBrokenAt == Time.unscaledTime)
                 ShowNotice(b.Message);
+        }
+
+        void RefreshMask()
+        {
+            if (!dirty) return;
+            mask.Rasterize(Puzzle);
+            dirty = false;
         }
 
         void Render()
         {
             var b = Puzzle; float now = Time.unscaledTime;
+            RenderComboZoom(now);
+            RenderComboBadges(now);
             if (b.Frozen)
             {
                 float pulse = Sin(PI * Clamp01((now - icePulseAt) / .34f));
                 iceBadge.rectTransform.localScale = Vector3.one * (1 + .32f * pulse);
             }
-            if (dirty) { mask.Refresh(b); dirty = false; }
+            RefreshMask();
+            mask.Upload();
+            if (now >= bendUntil) edgeSlots.Clear();
             float elapsed = b.Won ? now - b.CompletedAt : 0;
-            stageTag.alpha = !ExpandedBoard || b.Won ? 1 : Clamp01((stageUntil - now) * 3);
-            notice.alpha = b.Won ? SmoothStep(0, 1, (elapsed - .75f) / .4f) : Clamp01((noticeUntil - now) * 3);
-            layer.SetFloat("_UsePainting", showPaintings ? 1 : 0);
-            if (showPaintings)
-            {
-                var art = paintings[ArtIndex];
-                layer.SetTexture("_ArtTex", art);
-                float aspect = (float)art.width / art.height * screen.y / screen.x;
-                Vector2 crop = new Vector2(Min(1, 1 / aspect), Min(1, aspect));
-                crop *= Lerp(.95f, 1, SmoothStep(0, 1, elapsed / 1.1f));
-                Vector2 offset = Vector2.Scale(Vector2.one - crop, Focus[ArtIndex]);
-                layer.SetVector("_Crop", new Vector4(crop.x, crop.y, offset.x, offset.y));
-            }
-            else layer.SetColor("_BackgroundColor", backgroundColor);
-            layer.SetFloat("_Reveal", SmoothStep(0, 1, (elapsed - .2f) / .65f));
+            float sweep = Clamp01((elapsed - SweepDelay) / SweepDuration);
+            // Let the bar clear the title area before showing the success message.
+            stageTag.alpha = b.Won ? SmoothStep(0, 1, (sweep - .22f) / .12f)
+                : !ExpandedBoard ? 1 : Clamp01((stageUntil - now) * 3);
+            notice.alpha = b.Won ? SmoothStep(0, 1, (elapsed - SweepEnd) / .15f) : Clamp01((noticeUntil - now) * 3);
+            float bend = SmoothStep(0, 1, (bendUntil - now) / BendDuration);
+            field.UpdateGrass(b, cuttingEdges, edgeSlots.Count, bend, sweep);
+            if (sweep > 0 && sweep < 1)
+                Sound.CutGrass(chips.MowRow(mask) * 11);
             bool flash = b.Hit != -3 && now - b.HitAt < .43f;
             wipers.Render(b, now, flash, wiperScale, chainScale);
         }
 
         Vector2 Local(Vector2 screenPoint)
         {
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screenPoint, null, out var local);
-            return new Vector2(local.x, -local.y);
+            return field.BoardPoint(screenPoint.x / screen.x, screenPoint.y / screen.y);
         }
+        void ReleaseGrip()
+        {
+            pointer = -1;
+            grip = Grip.None;
+        }
+
+        Vector2 TapPoint(Vector2 screenPoint)
+        {
+            if (Puzzle.IsPrototype) return Local(screenPoint);
+            var ray = fieldCamera.ViewportPointToRay(new Vector3(screenPoint.x / screen.x, screenPoint.y / screen.y, 0));
+            Vector2 p = wipers.TouchPoint(ray);
+            // Keep the outermost teeth tappable below the raised housing.
+            return Puzzle.Pick(p, includeFrozen: true) >= 0 ? p : Local(screenPoint);
+        }
+
+        void PressScreen(Vector2 screenPoint)
+        {
+            if (!RectTransformUtility.RectangleContainsScreenPoint(pause.rectTransform, screenPoint))
+                Press(TapPoint(screenPoint));
+        }
+
         public void Press(Vector2 p)
         {
             if (menu.gameObject.activeSelf || Puzzle.Won || p.x < 0 || p.y < 0 || p.x > Board.Width || p.y > Puzzle.PlayHeight) return;
-            drag = -1;
-            grip = Grip.Arm;
+            ReleaseGrip();
             var main = Puzzle.Arms[0];
             Vector2 offset = p - main.Origin;
             int id = Puzzle.Pick(p, includeFrozen: true);
@@ -406,26 +595,31 @@ namespace RotateCarve
             if (id < 0) return;
             if (!Puzzle.CanMove(id))
             {
-                drag = -1;
+                ReleaseGrip();
                 Puzzle.Message = Puzzle.Frozen ? Puzzle.IceHint : Puzzle.Instruction;
                 Sound.Click();
                 ShowNotice(Puzzle.Message);
                 Refresh();
                 return;
             }
-            drag = Puzzle.Selected = Puzzle.Meter = id; Puzzle.Hit = -3;
+            if (grip == Grip.None)
+            {
+                if (!Puzzle.Tap(id)) return;
+            }
+            else if (Puzzle.Arms[id].Moving) { ReleaseGrip(); return; }
+            else
+            {
+                Puzzle.Selected = Puzzle.Meter = id;
+                Puzzle.Hit = -3;
+            }
             if (!Puzzle.IsPrototype) noticeUntil = 0;
             if (ExpandedBoard) stageUntil = 0;
-            gesture = new ScraperDrag(Puzzle.Arms[id], p);
-            Puzzle.Message = grip == Grip.Ring ? "Halkayı çevirerek kola yer aç." :
-                Puzzle.Ratchet(id) != 0 ? Puzzle.DirectionHint(id) :
-                Puzzle.PrototypeIndex < 4 || Puzzle.Unlocked || Puzzle.GateOpen && Puzzle.PrototypeIndex == 9
-                ? "Kazıyıcıyı iki yönde de döndürebilirsin." : Puzzle.Instruction;
+            Puzzle.Message = grip == Grip.Ring ? "Halkayı çevirerek kola yer aç." : Puzzle.Instruction;
             Refresh();
         }
         public void Slide(Vector2 p)
         {
-            if (drag < 0) return;
+            if (grip == Grip.None || Puzzle.Arms[0].Moving) return;
             if (grip == Grip.Screw)
             {
                 var arm = Puzzle.Arms[0];
@@ -445,37 +639,25 @@ namespace RotateCarve
                 if (FloorToInt(previous * 4) != FloorToInt(Puzzle.RingAngle * 4)) Sound.Click();
                 Refresh(); return;
             }
-            float amount = gesture.Advance(p);
-            if (Abs(amount) > 1e-6f)
-            {
-                Turn(drag, amount);
-                if (drag >= 0 && (Puzzle.Ratchet(drag) != 0 || Puzzle.PrototypeIndex == 9))
-                    gesture = new ScraperDrag(Puzzle.Arms[drag], p);
-            }
         }
-        void Turn(int id, float amount)
+        void DriveTurn()
         {
             bool frozen = Puzzle.Frozen;
             bool open = Puzzle.GateOpen, flying = Puzzle.Flying;
-            float angle = Puzzle.Arms[id].Angle;
-            Puzzle.Move(id, amount, Time.unscaledTime);
+            Puzzle.AdvanceTurn(Min(.05f, Time.unscaledDeltaTime), Time.unscaledTime);
             if (!flying && Puzzle.Flying) Sound.Key();
             if (open != Puzzle.GateOpen)
             {
-                if (Puzzle.PrototypeIndex == 9) drag = -1;
                 Sound.Gate(Puzzle.GateOpen);
                 chips.Spark(Puzzle.PrototypeIndex == 9 ? new Vector2(160, 155) : Board.Button);
             }
-            if ((Puzzle.Ratchet(id) != 0 || Puzzle.Coupled(id)) &&
-                FloorToInt(angle * 2.5f) != FloorToInt(Puzzle.Arms[id].Angle * 2.5f)) Sound.Click();
             if (frozen && !Puzzle.Frozen) Sound.BreakIce();
-            if (Puzzle.Hit != -3) chips.Spark(Puzzle.Contact);
-            if (Puzzle.Arms[id].Done) drag = -1;
             Refresh();
         }
         void Update()
         {
-            if (screen.x != Screen.width || screen.y != Screen.height || safe != Screen.safeArea) Layout();
+            if (screen.x != Screen.width || screen.y != Screen.height || safe != Screen.safeArea ||
+                cameraTilt != fittedTilt || verticalFov != fittedFov) Layout();
             if (Puzzle.Won)
             {
                 bool tap = Input.touchCount > 0 ? Input.GetTouch(0).phase == TouchPhase.Began : Input.GetMouseButtonDown(0);
@@ -490,6 +672,8 @@ namespace RotateCarve
                 chips.Spark(Puzzle.Arms[1].Origin);
                 Sound.Gate(true); Refresh();
             }
+            if (Puzzle.InMotion) DriveTurn();
+            if (Puzzle.Won) return;
             if (Input.touchCount > 0)
             {
                 for (int i = 0; i < Input.touchCount; i++)
@@ -497,39 +681,43 @@ namespace RotateCarve
                     var t = Input.GetTouch(i);
                     if (t.phase == TouchPhase.Began && pointer < 0)
                     {
-                        Press(Local(t.position)); if (drag >= 0) pointer = t.fingerId;
+                        PressScreen(t.position);
+                        if (grip != Grip.None) pointer = t.fingerId;
                     }
                     if (t.fingerId != pointer) continue;
                     if (t.phase == TouchPhase.Moved) Slide(Local(t.position));
-                    if (t.phase == TouchPhase.Canceled || t.phase == TouchPhase.Ended) pointer = drag = -1;
+                    if (t.phase == TouchPhase.Canceled || t.phase == TouchPhase.Ended) ReleaseGrip();
                 }
             }
             else
             {
-                if (pointer >= 0) pointer = drag = -1;
-                if (Input.GetMouseButtonDown(0)) Press(Local(Input.mousePosition));
-                else if (Input.GetMouseButton(0)) Slide(Local(Input.mousePosition));
-                if (Input.GetMouseButtonUp(0)) drag = -1;
+                if (pointer >= 0) ReleaseGrip();
+                if (Input.GetMouseButtonDown(0)) PressScreen(Input.mousePosition);
+                else if (grip != Grip.None && Input.GetMouseButton(0)) Slide(Local(Input.mousePosition));
+                if (Input.GetMouseButtonUp(0)) ReleaseGrip();
             }
-            if (drag >= 0) return;
+            if (grip != Grip.None) return;
             if (Input.GetKeyDown(KeyCode.Space))
             {
                 Puzzle.Selected = Puzzle.NextAvailable(Puzzle.Selected);
                 Puzzle.Meter = Puzzle.Selected; Refresh();
             }
-            int direction = Input.GetKey(KeyCode.RightArrow) ? 1 : Input.GetKey(KeyCode.LeftArrow) ? -1 : 0;
-            if (direction == 0) nextKey = 0;
-            else if (Time.unscaledTime >= nextKey)
+            int direction = Input.GetKeyDown(KeyCode.RightArrow) ? 1 : Input.GetKeyDown(KeyCode.LeftArrow) ? -1 : 0;
+            if (direction != 0 || Input.GetKeyDown(KeyCode.Return))
             {
-                if (Input.GetKey(KeyCode.LeftShift) && Puzzle.HasRing) Puzzle.TurnRing(direction * 5 * Deg2Rad);
-                else if (Input.GetKey(KeyCode.LeftShift) && Puzzle.OnTrack) Puzzle.SlidePivot(Puzzle.Arms[0].Origin.x + direction * 4);
-                else Turn(Puzzle.Selected, direction * 5 * Deg2Rad);
+                if (direction != 0 && Input.GetKey(KeyCode.LeftShift) && Puzzle.HasRing) Puzzle.TurnRing(direction * 5 * Deg2Rad);
+                else if (direction != 0 && Input.GetKey(KeyCode.LeftShift) && Puzzle.OnTrack) Puzzle.SlidePivot(Puzzle.Arms[0].Origin.x + direction * 4);
+                else if (!Puzzle.Tap(Puzzle.Selected)) return;
                 Refresh();
-                nextKey = Time.unscaledTime + (nextKey == 0 ? .27f : .035f);
             }
         }
-        void LateUpdate() => Render();
-        void OnApplicationFocus(bool focus) { if (!focus) drag = pointer = -1; }
-        void OnDestroy() { wipers?.Dispose(); mask?.Dispose(); Destroy(layer); }
+        void LateUpdate()
+        {
+            Render();
+            field.DrawGrass();
+        }
+        void OnApplicationFocus(bool focus) { if (!focus) ReleaseGrip(); }
+        void ReleaseViews() { wipers?.Dispose(); mask?.Dispose(); field?.Dispose(); }
+        void OnDestroy() => ReleaseViews();
     }
 }
